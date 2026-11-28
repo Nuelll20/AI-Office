@@ -42,8 +42,10 @@ HELP = (
     "/cerita Isi cerita Anda\n"
     "/tema Arahan cerita Anda\n"
     "/status untuk lima pekerjaan terbaru\n"
-    "/status ID_PEKERJAAN untuk satu pekerjaan\n\n"
-    "Saat ini cerita disimpan untuk tahap pengembangan berikutnya."
+    "/status ID_PEKERJAAN untuk satu pekerjaan\n"
+    "/approve ID_PEKERJAAN untuk menyetujui video\n"
+    "/revisi ID_PEKERJAAN Catatan perbaikan\n"
+    "/tolak ID_PEKERJAAN untuk menolak video"
 )
 
 
@@ -133,6 +135,22 @@ def parse_message(message, username):
 
     if command == "/status":
         return "status", body
+
+    if command in ("/approve", "/setuju"):
+        if body:
+            return "approve", body.split()[0]
+        return "help", "Gunakan: /approve ID_PEKERJAAN"
+
+    if command == "/revisi":
+        parts_rev = body.split(maxsplit=1)
+        if len(parts_rev) == 2 and parts_rev[1].strip():
+            return "revision", (parts_rev[0], parts_rev[1].strip())
+        return "help", "Gunakan: /revisi ID_PEKERJAAN Catatan revisi Anda"
+
+    if command in ("/tolak", "/reject"):
+        if body:
+            return "reject", body.split()[0]
+        return "help", "Gunakan: /tolak ID_PEKERJAAN"
 
     return (
         "help",
@@ -305,6 +323,58 @@ def accept(update, bot_id, username, owner):
 
                 elif kind == "status":
                     reply = status_text(connection, body)
+
+                elif kind in ("approve", "revision", "reject"):
+                    target_id = body[0] if kind == "revision" else body
+                    note = body[1] if kind == "revision" else ""
+                    row = connection.execute(
+                        "SELECT id,status FROM videos WHERE id=?",
+                        (target_id,),
+                    ).fetchone()
+                    if not row:
+                        reply = f"Pekerjaan {target_id} tidak ditemukan."
+                    elif row["status"] not in ("awaiting_approval", "video_ready", "revision_requested"):
+                        reply = (
+                            f"Pekerjaan {target_id} masih berstatus {row['status']}; "
+                            "belum berada pada tahap persetujuan video."
+                        )
+                    else:
+                        video_id = target_id
+                        now = time.time()
+                        if kind == "approve":
+                            new_status = "approved"
+                            ev_rows = [
+                                (now, "adit", "telegram", "walk_to", f"Bos menyetujui {target_id}.", target_id),
+                                (now, "sari", "outbox", "walk_to", f"Video {target_id} disetujui! Masuk Siap Upload.", target_id),
+                                (now, "sari", None, "say", f"{target_id} APPROVED — siap upload.", target_id),
+                                (now, "sari", None, "back", "Siap untuk pekerjaan berikutnya.", target_id),
+                            ]
+                            reply = f"Disetujui! Pekerjaan {target_id} sekarang berstatus approved (siap upload)."
+                        elif kind == "revision":
+                            new_status = "revision_requested"
+                            ev_rows = [
+                                (now, "adit", "telegram", "walk_to", f"Menerima catatan revisi Bos untuk {target_id}.", target_id),
+                                (now, "adit", "sari", "walk_to", f"Revisi {target_id}: {note[:120]}", target_id),
+                                (now, "sari", None, "say", f"Catatan revisi {target_id} diterima: {note[:120]}", target_id),
+                            ]
+                            reply = f"Catatan revisi untuk {target_id} dicatat (status: revision_requested)."
+                        else:
+                            new_status = "rejected"
+                            ev_rows = [
+                                (now, "adit", "telegram", "walk_to", f"Bos menolak {target_id}.", target_id),
+                                (now, "sari", None, "say", f"Pekerjaan {target_id} ditolak dan dihentikan.", target_id),
+                            ]
+                            reply = f"Pekerjaan {target_id} ditandai rejected."
+
+                        connection.execute(
+                            "UPDATE videos SET status=?, updated_at=? WHERE id=?",
+                            (new_status, now, target_id),
+                        )
+                        connection.executemany(
+                            "INSERT INTO events(ts,actor,target,action,text,video_id) "
+                            "VALUES(?,?,?,?,?,?)",
+                            ev_rows,
+                        )
 
                 elif kind == "help":
                     reply = body

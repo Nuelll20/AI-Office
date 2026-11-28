@@ -50,3 +50,7 @@ def serve(port=8000):
         srv.serve_forever()
     except KeyboardInterrupt:
         print("\nBerhenti.")
+
+
+if __name__ == "__main__":
+    serve()
