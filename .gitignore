@@ -31,3 +31,10 @@ temp/
 # Berkas sistem operasi
 .DS_Store
 Thumbs.db
+
+# Remotion renderer (dependensi & media sementara per job)
+renderer/node_modules/
+renderer/public/jobs/
+renderer/public/latest_bundle.json
+renderer/out/
+renderer/build/

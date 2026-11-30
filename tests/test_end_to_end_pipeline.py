@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from office import actor_rig, db, intake, render_worker, story_worker, telegram
+from office import actor_rig, db, intake, location_assets, remotion_bridge, render_worker, scene_render, story_worker, telegram
 from office.story_context import create_story, save_bible
 
 
@@ -160,10 +160,16 @@ class EndToEndPipelineTests(unittest.TestCase):
             patch.object(render_worker.telegram, "configured", return_value=True),
             patch.object(render_worker.telegram, "send_video", return_value={"message_id": 99}) as m_tg,
         ):
-            report = render_worker.process_next(source="telegram", use_comfyui=True, send_to_telegram=True)
+            report = render_worker.process_next(
+                source="telegram",
+                use_comfyui=True,
+                send_to_telegram=True,
+                engine="pillow",
+            )
 
         self.assertIsNotNone(report)
         self.assertEqual(report["video_id"], self.video_id)
+        self.assertEqual(report["engine"], "pillow")
         self.assertEqual(report["status"], "awaiting_approval")
         self.assertTrue(report["telegram_sent"])
         m_loc.assert_called_once()
@@ -171,6 +177,106 @@ class EndToEndPipelineTests(unittest.TestCase):
         m_cat.assert_called_once()
         m_tg.assert_called_once()
         self.assertEqual(db.get_video(self.video_id)["status"], "awaiting_approval")
+
+    def test_render_worker_remotion_engine_delivers_to_telegram(self):
+        fake_bg = Path(self.tmp.name) / "terumbu.png"
+        fake_bg.write_bytes(b"fake-png")
+
+        def fake_remotion(video_id, out_mp4, *, scenes_limit=None, crf=20, timeout=1800):
+            Path(out_mp4).parent.mkdir(parents=True, exist_ok=True)
+            Path(out_mp4).write_bytes(b"remotion-mp4-bytes")
+            return Path(out_mp4), {"scenes": [{}]}
+
+        fake_qc = {
+            "has_video": True,
+            "has_audio": True,
+            "width": 1080,
+            "height": 1920,
+            "duration_sec": 7.5,
+            "size_bytes": 102400,
+        }
+
+        with (
+            patch.object(render_worker, "ensure_locations", return_value={"location:terumbu": fake_bg}) as m_loc,
+            patch.object(render_worker, "render_with_remotion", side_effect=fake_remotion) as m_rem,
+            patch.object(render_worker, "probe_video", return_value=fake_qc),
+            patch.object(render_worker.telegram, "configured", return_value=True),
+            patch.object(render_worker.telegram, "send_video", return_value={"message_id": 100}) as m_tg,
+        ):
+            report = render_worker.process_next(
+                source="telegram",
+                use_comfyui=True,
+                send_to_telegram=True,
+                engine="remotion",
+            )
+
+        self.assertIsNotNone(report)
+        self.assertEqual(report["engine"], "remotion")
+        self.assertEqual(report["status"], "awaiting_approval")
+        self.assertTrue(report["telegram_sent"])
+        m_loc.assert_called_once()
+        m_rem.assert_called_once()
+        m_tg.assert_called_once()
+
+    def test_remotion_bridge_exports_universal_scene_flags(self):
+        root = Path(self.tmp.name)
+        fake_wav = root / "scene1.wav"
+        fake_wav.write_bytes(b"RIFF0000WAVEfmt ")
+
+        board = _sample_board()
+        # Tambah scene tidur untuk memastikan show_notebook_insert selalu False saat tidur
+        board["scenes"].append({
+            "id": 2,
+            "beat_id": "beat_2",
+            "location": "terumbu",
+            "action": "Nori tertidur lelap di dekat karang dengan buku catatannya.",
+            "lines": [{"speaker": "narrator", "text": "Malam pun tiba."}],
+            "asset_refs": {
+                "actors": ["character:ikan_biru:nori_default"],
+                "props": [],
+                "background": "location:terumbu",
+            },
+            "visual": {
+                "shot": "medium",
+                "camera": {"motion": "static"},
+                "lighting": {"mode": "night"},
+                "actors": [
+                    {
+                        "asset_id": "character:ikan_biru:nori_default",
+                        "x": 0.5,
+                        "y": 0.6,
+                        "scale": 0.8,
+                        "facing": "right",
+                        "visible": True,
+                        "expression": "tenang",
+                    }
+                ],
+                "props": [],
+                "actions": [],
+            },
+        })
+        db.update_video(self.video_id, scenes=board)
+
+        with (
+            patch.object(remotion_bridge, "OUTPUT_DIR", root / "output"),
+            patch.object(remotion_bridge, "RENDERER_DIR", root / "renderer"),
+            patch.object(remotion_bridge, "PUBLIC_JOBS_DIR", root / "renderer" / "public" / "jobs"),
+            patch.object(remotion_bridge, "_discover_saved_assets", return_value={}),
+            patch.object(
+                remotion_bridge,
+                "_prepare_audio_timeline",
+                return_value=(fake_wav, 3.0, [], []),
+            ),
+            patch.object(remotion_bridge, "_audio_rms_per_frame", return_value=[0.0] * 90),
+        ):
+            bundle_path, bundle = remotion_bridge.export_remotion_bundle(self.video_id)
+
+        self.assertTrue(bundle_path.exists())
+        self.assertEqual(len(bundle["scenes"]), 2)
+        self.assertEqual(bundle["scenes"][0]["actors"][0]["spec"]["species"], "fish")
+        self.assertTrue(bundle["scenes"][1]["is_sleeping"])
+        self.assertFalse(bundle["scenes"][1]["show_notebook_insert"])
+        self.assertEqual(bundle["scenes"][1]["actors"][0]["pose"], "sleep")
 
     def test_stale_rendering_job_recovers_to_storyboard_ready(self):
         db.update_video(self.video_id, status="rendering")
@@ -221,6 +327,64 @@ class EndToEndPipelineTests(unittest.TestCase):
         with patch.object(telegram, "env", side_effect=lambda k, d="": "tok" if k == "TELEGRAM_BOT_TOKEN" else "123"):
             with self.assertRaises(FileNotFoundError):
                 telegram.send_video(Path(self.tmp.name) / "tidak_ada.mp4")
+
+    def test_location_variant_splits_interior_vs_exterior(self):
+        indoor_scene = {
+            "action": "Anak tertidur lelap di meja belajar dalam rumah pada tengah malam.",
+            "visual": {"composition": "dinding kayu dan lampu minyak"},
+        }
+        outdoor_scene = {
+            "action": "Ibu dan anak berbicara di teras depan rumah.",
+            "visual": {"composition": "teras kayu depan rumah"},
+        }
+        self.assertEqual(
+            location_assets.location_variant_asset_id("location:rumah_kayu", indoor_scene, "Rumah Kayu"),
+            "location:rumah_kayu__interior",
+        )
+        self.assertEqual(
+            location_assets.location_variant_asset_id("location:rumah_kayu", outdoor_scene, "Rumah Kayu"),
+            "location:rumah_kayu",
+        )
+
+    def test_emotional_tts_prosody_modulates_rate_and_pitch(self):
+        base = {"voice": "id-ID-GadisNeural", "rate": "-2%", "pitch": "+0Hz"}
+        sad_cfg, sad_emo, sad_gap = scene_render._apply_emotional_prosody(base, "Maafkan Ibu ya, Nak. Penghasilan Ibu belum cukup.")
+        happy_cfg, happy_emo, _ = scene_render._apply_emotional_prosody(base, "Terima kasih, Bu! Aku berhasil lulus!")
+        self.assertEqual(sad_emo, "sad")
+        self.assertEqual(happy_emo, "excited")
+        self.assertGreater(sad_gap, 0.2)
+        self.assertNotEqual(sad_cfg["rate"], happy_cfg["rate"])
+        self.assertNotEqual(sad_cfg["pitch"], happy_cfg["pitch"])
+
+    def test_align_timeline_to_rms_trims_silence_and_snaps_sentence_pause(self):
+        # 30 fps, 6 detik (180 frame):
+        # - kalimat 1 bersuara di 1.0..2.0 dtk (frame 30..60)
+        # - hening di 2.0..2.8 dtk (frame 61..83)
+        # - kalimat 2 bersuara di 2.8..4.5 dtk (frame 84..135)
+        # - hening ekor MP3 di 4.5..5.6 dtk
+        rms = [0.0] * 180
+        for f in range(30, 61):
+            rms[f] = 0.08
+        for f in range(84, 136):
+            rms[f] = 0.09
+        lines = [{
+            "index": 1,
+            "speaker": "ibu",
+            "speaker_label": "Ibu",
+            "text": "Kalimat satu. Kalimat dua.",
+            "start": 0.85,
+            "end": 5.6,
+        }]
+        cues = [
+            {"start": 0.95, "end": 3.1, "speaker_label": "Ibu", "text": "Kalimat satu."},
+            {"start": 3.05, "end": 5.55, "speaker_label": "Ibu", "text": "Kalimat dua."},
+        ]
+        a_lines, a_cues = remotion_bridge._align_timeline_to_rms(lines, cues, rms, 30)
+        self.assertAlmostEqual(a_lines[0]["start"], 0.97, delta=0.06)
+        self.assertAlmostEqual(a_lines[0]["end"], 4.58, delta=0.08)
+        self.assertAlmostEqual(a_cues[0]["end"], 2.06, delta=0.08)
+        self.assertAlmostEqual(a_cues[1]["start"], 2.78, delta=0.08)
+        self.assertAlmostEqual(a_cues[1]["end"], 4.58, delta=0.08)
 
 
 if __name__ == "__main__":

@@ -25,15 +25,110 @@ from .config import OUTPUT_DIR, env
 from .story_worker import worker_lock
 
 
+_INDOOR_KEYWORDS = (
+    "meja belajar",
+    "duduk di meja",
+    "di atas buku catatannya",
+    "ruang tengah",
+    "ruang tamu",
+    "dalam rumah",
+    "kamar",
+    "dinding kayu",
+    "lampu minyak",
+    "ruang kelas",
+    "meja kelas",
+    "meja ujian",
+    "dalam kelas",
+    "etalase",
+    "dalam toko",
+    "dapur",
+    "perpustakaan",
+    "tertidur",
+)
+_OUTDOOR_KEYWORDS = (
+    "teras",
+    "halaman",
+    "depan rumah",
+    "luar rumah",
+    "jalan kampung",
+    "menyusuri jalan",
+    "berjalan",
+    "lapangan",
+    "taman",
+    "hutan",
+    "pantai",
+    "laut",
+    "terumbu",
+)
+_ALREADY_INTERIOR_LOCATION = (
+    "kelas",
+    "sekolah",
+    "kamar",
+    "ruang",
+    "dapur",
+    "toko",
+    "perpustakaan",
+    "kantor",
+)
+
+
+def scene_needs_interior_variant(scene, location_name=""):
+    """Tentukan apakah scene berada di dalam ruangan dari lokasi yang juga bisa punya tampilan luar."""
+    visual = scene.get("visual") or {}
+    combined = " ".join([
+        str(scene.get("action") or ""),
+        str(visual.get("composition") or ""),
+        " ".join(str(c) for c in (scene.get("conditions") or [])),
+    ]).lower()
+    if any(k in combined for k in _OUTDOOR_KEYWORDS):
+        # Kecuali eksplisit menyebut duduk/tertidur di meja belajar dalam ruangan
+        if not any(k in combined for k in ("meja belajar", "tertidur", "dinding kayu", "ruang tengah")):
+            return False
+    return any(k in combined for k in _INDOOR_KEYWORDS)
+
+
+def location_variant_asset_id(base_asset_id, scene, location_name=""):
+    """Kembalikan asset_id varian interior bila lokasi eksterior dipakai di adegan dalam ruangan."""
+    if not base_asset_id:
+        return base_asset_id
+    loc_low = f"{base_asset_id} {location_name}".lower()
+    if any(k in loc_low for k in _ALREADY_INTERIOR_LOCATION):
+        return base_asset_id
+    if scene_needs_interior_variant(scene, location_name):
+        return f"{base_asset_id}__interior"
+    return base_asset_id
+
+
 def _board_locations(board):
     source = board.get("assets")
     if isinstance(source, dict):
         assets = [dict(value, id=key) for key, value in source.items()]
     elif isinstance(source, list):
-        assets = source
+        assets = list(source)
     else:
         return []
-    return [a for a in assets if a.get("kind") == "location"]
+    locs = [a for a in assets if a.get("kind") == "location"]
+    by_id = {a["id"]: a for a in locs}
+
+    # Otomatis tambahkan varian __interior jika lokasi umum (mis. rumah) dipakai di adegan indoor
+    extra = []
+    seen_extra = set()
+    for sc in board.get("scenes") or []:
+        bg_id = (sc.get("asset_refs") or {}).get("background")
+        if not bg_id or bg_id not in by_id:
+            continue
+        base_loc = by_id[bg_id]
+        variant_id = location_variant_asset_id(bg_id, sc, base_loc.get("name", ""))
+        if variant_id != bg_id and variant_id not in seen_extra and variant_id not in by_id:
+            seen_extra.add(variant_id)
+            extra.append({
+                **base_loc,
+                "id": variant_id,
+                "name": f"{base_loc.get('name', bg_id)} (Interior)",
+                "interior_variant": True,
+                "base_asset_id": bg_id,
+            })
+    return locs + extra
 
 
 def _existing_proof_locations(video_id, video):
@@ -116,6 +211,17 @@ def ensure_locations(video_id, *, seed=43, emit_events=True):
             prepared = prepare_asset(video_id, video, loc)
             prompt = sample_prompt(prepared)
             negative = sample_negative(prepared)
+            if loc.get("interior_variant"):
+                prompt = (
+                    "cozy warm storybook room interior view from inside the house, "
+                    "wooden plank walls, small window showing sky outside, modest wooden shelf, "
+                    "warm indoor atmosphere, soft 3D clay miniature lighting, empty interior room background, "
+                    "no characters, no people, " + prompt
+                )
+                negative = (
+                    "exterior house, outside roof, building facade, outdoor front porch, yard, street, "
+                    + negative
+                )
             loc_seed = int(digest([video_id, aid, seed])[:16], 16)
             graph = workflow(checkpoint, prompt, loc_seed, negative_prompt=negative)
 

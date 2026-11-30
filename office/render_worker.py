@@ -19,6 +19,7 @@ from pathlib import Path
 from . import db, events, telegram
 from .config import OUTPUT_DIR
 from .location_assets import ensure_locations
+from .remotion_bridge import remotion_available, render_with_remotion
 from .scene_render import HEIGHT, WIDTH, render_scene_clip
 from .story_worker import worker_lock
 
@@ -181,7 +182,7 @@ def _claim_job(video_id=None, source="telegram"):
             return chosen
 
 
-def produce_video(video_id, *, use_comfyui=True, send_to_telegram=True):
+def produce_video(video_id, *, use_comfyui=True, send_to_telegram=True, engine="auto"):
     """Jalankan seluruh tahap produksi video untuk satu video_id yang sudah diklaim."""
     video = db.get_video(video_id)
     if not video:
@@ -196,6 +197,12 @@ def produce_video(video_id, *, use_comfyui=True, send_to_telegram=True):
     if not scenes:
         raise ValueError("Storyboard tidak memiliki scene.")
 
+    chosen_engine = (
+        ("remotion" if remotion_available() else "pillow")
+        if engine == "auto"
+        else engine
+    )
+
     try:
         # 1. Bayu merender latar lokasi unik di ComfyUI
         location_map = {}
@@ -205,26 +212,40 @@ def produce_video(video_id, *, use_comfyui=True, send_to_telegram=True):
             events.emit("bayu", "walk_to", f"Latar lokasi {video_id} selesai, diserahkan ke Sari.", target="sari", video_id=video_id)
             events.emit("bayu", "back", "Kembali ke meja visual.", video_id=video_id)
 
-        # 2. Sari merender seluruh scene 1..N
-        events.emit("sari", "say", f"Memulai produksi {len(scenes)} scene untuk {video_id}: {title}.", video_id=video_id)
-        clip_paths = []
-        for idx, sc in enumerate(scenes, start=1):
-            sc_num = int(sc.get("id", idx))
-            events.emit("sari", "say", f"Merender scene {idx}/{len(scenes)} ({video_id})...", video_id=video_id)
-            print(f"\n=== [{video_id}] Render Scene {idx}/{len(scenes)} (id={sc_num}) ===", flush=True)
-            mp4_path, _ = render_scene_clip(video_id, scene_number=sc_num)
-            clip_paths.append(mp4_path)
-
-        # 3. Gabungkan menjadi final.mp4
         final_mp4 = OUTPUT_DIR / video_id / "final.mp4"
-        events.emit("sari", "say", f"Menggabungkan {len(clip_paths)} klip menjadi video final...", video_id=video_id)
-        print(f"\n=== [{video_id}] Menggabungkan {len(clip_paths)} klip -> {final_mp4} ===", flush=True)
-        concat_clips(clip_paths, final_mp4, crf=20)
 
-        # Kompres sedikit bila ukuran melebihi batas aman 48 MB Telegram
-        if final_mp4.stat().st_size > TELEGRAM_SAFE_BYTES:
-            print("Ukuran > 48 MB; mengompresi ulang agar muat dikirim ke Telegram...", flush=True)
-            concat_clips(clip_paths, final_mp4, crf=26)
+        if chosen_engine == "remotion":
+            # 2-3. Sari merender seluruh video langsung via Remotion (SVG rig + TransitionSeries)
+            events.emit(
+                "sari",
+                "say",
+                f"Merender {len(scenes)} scene via Remotion untuk {video_id}: {title}...",
+                video_id=video_id,
+            )
+            render_with_remotion(video_id, final_mp4, crf=20)
+            if final_mp4.stat().st_size > TELEGRAM_SAFE_BYTES:
+                print("Ukuran > 48 MB; merender ulang dengan CRF 26 agar muat Telegram...", flush=True)
+                render_with_remotion(video_id, final_mp4, crf=26)
+            rendered_count = len(scenes)
+        else:
+            # Fallback jalur Pillow lama per scene + concat FFmpeg
+            events.emit("sari", "say", f"Memulai produksi {len(scenes)} scene untuk {video_id}: {title}.", video_id=video_id)
+            clip_paths = []
+            for idx, sc in enumerate(scenes, start=1):
+                sc_num = int(sc.get("id", idx))
+                events.emit("sari", "say", f"Merender scene {idx}/{len(scenes)} ({video_id})...", video_id=video_id)
+                print(f"\n=== [{video_id}] Render Scene {idx}/{len(scenes)} (id={sc_num}) ===", flush=True)
+                mp4_path, _ = render_scene_clip(video_id, scene_number=sc_num)
+                clip_paths.append(mp4_path)
+
+            events.emit("sari", "say", f"Menggabungkan {len(clip_paths)} klip menjadi video final...", video_id=video_id)
+            print(f"\n=== [{video_id}] Menggabungkan {len(clip_paths)} klip -> {final_mp4} ===", flush=True)
+            concat_clips(clip_paths, final_mp4, crf=20)
+
+            if final_mp4.stat().st_size > TELEGRAM_SAFE_BYTES:
+                print("Ukuran > 48 MB; mengompresi ulang agar muat dikirim ke Telegram...", flush=True)
+                concat_clips(clip_paths, final_mp4, crf=26)
+            rendered_count = len(clip_paths)
 
         # 4. QC teknis Sari
         events.emit("sari", "say", f"Melakukan QC teknis pada video final {video_id}...", video_id=video_id)
@@ -264,9 +285,10 @@ def produce_video(video_id, *, use_comfyui=True, send_to_telegram=True):
         report = {
             "video_id": video_id,
             "title": title,
+            "engine": chosen_engine,
             "status": new_status,
             "final_mp4": str(final_mp4),
-            "scene_count": len(clip_paths),
+            "scene_count": rendered_count,
             "locations_rendered": {k: str(v) for k, v in location_map.items()},
             "qc": qc_info,
             "telegram_sent": delivered,
@@ -285,7 +307,7 @@ def produce_video(video_id, *, use_comfyui=True, send_to_telegram=True):
         raise
 
 
-def process_next(*, video_id=None, source="telegram", use_comfyui=True, send_to_telegram=True):
+def process_next(*, video_id=None, source="telegram", use_comfyui=True, send_to_telegram=True, engine="auto"):
     chosen = _claim_job(video_id=video_id, source=source)
     if not chosen:
         return None
@@ -293,6 +315,7 @@ def process_next(*, video_id=None, source="telegram", use_comfyui=True, send_to_
         chosen,
         use_comfyui=use_comfyui,
         send_to_telegram=send_to_telegram,
+        engine=engine,
     )
 
 
@@ -301,6 +324,7 @@ def main():
     parser.add_argument("--id", help="Render satu pekerjaan spesifik (misal 2026-w47-03)")
     parser.add_argument("--once", action="store_true", help="Ambil satu pekerjaan lalu berhenti")
     parser.add_argument("--source", choices=("telegram", "cli", "all"), default="telegram")
+    parser.add_argument("--engine", choices=("auto", "remotion", "pillow"), default="auto")
     parser.add_argument("--skip-comfyui", action="store_true", help="Lewati render latar ComfyUI")
     parser.add_argument("--no-telegram", action="store_true", help="Jangan kirim video ke Telegram")
     parser.add_argument("--interval", type=float, default=4.0, help="Jeda polling (detik)")
@@ -319,18 +343,20 @@ def main():
                     source=args.source,
                     use_comfyui=not args.skip_comfyui,
                     send_to_telegram=not args.no_telegram,
+                    engine=args.engine,
                 )
                 if report is None:
                     print("Belum ada pekerjaan berstatus storyboard_ready.")
                 else:
                     print(
-                        f"SELESAI {report['video_id']} ({report['status']}): "
+                        f"SELESAI {report['video_id']} ({report['status']}, engine={report['engine']}): "
                         f"{report['final_mp4']} ({report['qc']['duration_sec']:.1f} dtk)"
                     )
                 return
 
             print(
-                f"Worker produksi Sari aktif (source={args.source}, ComfyUI={'YA' if not args.skip_comfyui else 'TIDAK'}). "
+                f"Worker produksi Sari aktif (source={args.source}, engine={args.engine}, "
+                f"ComfyUI={'YA' if not args.skip_comfyui else 'TIDAK'}). "
                 "Menunggu pekerjaan storyboard_ready... (Ctrl+C berhenti)",
                 flush=True,
             )
@@ -340,10 +366,11 @@ def main():
                         source=args.source,
                         use_comfyui=not args.skip_comfyui,
                         send_to_telegram=not args.no_telegram,
+                        engine=args.engine,
                     )
                     if report:
                         print(
-                            f"SELESAI {report['video_id']} ({report['status']}): "
+                            f"SELESAI {report['video_id']} ({report['status']}, engine={report['engine']}): "
                             f"{report['final_mp4']} ({report['qc']['duration_sec']:.1f} dtk)",
                             flush=True,
                         )

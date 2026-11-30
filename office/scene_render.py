@@ -93,6 +93,84 @@ def _load_font(size, bold=False):
     return ImageFont.load_default()
 
 
+def _parse_signed_int(value, suffix):
+    m = re.match(r"^\s*([+-]?\d+)", str(value or "0"))
+    return int(m.group(1)) if m else 0
+
+
+def _detect_line_emotion(text, mood_hint=""):
+    """Deteksi emosi baris dialog/narasi untuk mengatur intonasi TTS secara universal."""
+    low = (text or "").lower()
+    hint = (mood_hint or "").lower()
+
+    if any(k in low for k in ("tertidur", "keletihan", "tengah malam", "tidur lelap", "menghentikan latihan")):
+        return "sleepy"
+    if any(k in low for k in (
+        "maaf", "rendah", "gagal", "sedih", "kecewa", "menangis", "ragu",
+        "lelah", "letih", "sulit", "berat", "khawatir", "cemas", "murung",
+        "belum bisa", "tidak mampu", "menyesal",
+    )):
+        return "sad"
+    if any(k in low for k in (
+        "berhasil", "lulus", "bangga", "bahagia", "senang", "gembira",
+        "juara", "hebat", "syukur", "terima kasih",
+    )) or "!" in text:
+        return "excited"
+    if any(k in low for k in (
+        "berjanji", "sungguh-sungguh", "pasti bisa", "pantang menyerah",
+        "tidak pernah surut", "gigih", "semangat", "membahagiakan",
+    )):
+        return "determined"
+    if any(k in low for k in ("tidak apa-apa", "kasih", "hangat", "menenangkan", "tulus")):
+        return "warm"
+
+    if any(k in hint for k in ("tidur", "tertidur", "lelap")):
+        return "sleepy"
+    if any(k in hint for k in ("sedih", "lesu", "kecewa", "ragu")):
+        return "sad"
+    if any(k in hint for k in ("senang", "bahagia", "gembira", "bangga")):
+        return "excited"
+    return "neutral"
+
+
+def _apply_emotional_prosody(base_cfg, text, mood_hint=""):
+    """Modulasi rate, pitch, dan jeda sesuai emosi baris agar intonasi tidak datar."""
+    emotion = _detect_line_emotion(text, mood_hint)
+    rate_val = _parse_signed_int(base_cfg.get("rate", "+0%"), "%")
+    pitch_val = _parse_signed_int(base_cfg.get("pitch", "+0Hz"), "Hz")
+    extra_gap = 0.0
+
+    if emotion == "sad":
+        rate_val -= 11
+        pitch_val -= 4
+        extra_gap = 0.28
+    elif emotion == "sleepy":
+        rate_val -= 14
+        pitch_val -= 5
+        extra_gap = 0.35
+    elif emotion == "excited":
+        rate_val += 5
+        pitch_val += 5
+        extra_gap = 0.05
+    elif emotion == "determined":
+        rate_val += 2
+        pitch_val += 2
+        extra_gap = 0.12
+    elif emotion == "warm":
+        rate_val -= 5
+        pitch_val += 1
+        extra_gap = 0.18
+
+    rate_val = max(-22, min(14, rate_val))
+    pitch_val = max(-14, min(18, pitch_val))
+    cfg = {
+        "voice": base_cfg["voice"],
+        "rate": f"{rate_val:+d}%",
+        "pitch": f"{pitch_val:+d}Hz",
+    }
+    return cfg, emotion, extra_gap
+
+
 def _voice_for_speaker(speaker_id, actor_specs):
     if not speaker_id:
         return {"voice": "id-ID-ArdiNeural", "rate": "-4%", "pitch": "-2Hz"}
@@ -142,8 +220,17 @@ def _parse_srt(srt_path):
     return entries
 
 
-def _prepare_audio_timeline(lines, actor_specs, char_names, audio_dir, external_audio=None, lead_in=2.4):
-    """Bangun audio WAV 48kHz + timeline dialog/subtitle dengan jeda intro visual."""
+def _prepare_audio_timeline(
+    lines,
+    actor_specs,
+    char_names,
+    audio_dir,
+    external_audio=None,
+    lead_in=2.4,
+    mood_hint="",
+    reuse_existing_audio=False,
+):
+    """Bangun audio WAV 48kHz + timeline dialog/subtitle dengan intonasi emosional."""
     audio_dir.mkdir(parents=True, exist_ok=True)
     gap = 0.40
     tail_out = 0.85
@@ -198,7 +285,8 @@ def _prepare_audio_timeline(lines, actor_specs, char_names, audio_dir, external_
         text = (line.get("text") or "").strip()
         if not text:
             continue
-        voice_cfg = _voice_for_speaker(speaker, actor_specs)
+        base_cfg = _voice_for_speaker(speaker, actor_specs)
+        voice_cfg, line_emotion, extra_gap = _apply_emotional_prosody(base_cfg, text, mood_hint)
         key = hashlib.sha256(
             json.dumps({"text": text, **voice_cfg}, ensure_ascii=False, sort_keys=True).encode("utf-8")
         ).hexdigest()[:16]
@@ -206,23 +294,51 @@ def _prepare_audio_timeline(lines, actor_specs, char_names, audio_dir, external_
         srt_path = audio_dir / f"line_{idx:02d}_{key}.srt"
 
         if not (mp3_path.exists() and srt_path.exists()):
-            part_mp3 = mp3_path.with_suffix(".part.mp3")
-            part_srt = srt_path.with_suffix(".part.srt")
-            print(f"Membuat suara baris {idx} ({speaker or 'narator'})...", flush=True)
-            _run(
-                tts_cmd
-                + [
-                    "--voice", voice_cfg["voice"],
-                    f"--rate={voice_cfg['rate']}",
-                    f"--pitch={voice_cfg['pitch']}",
-                    "--text", text,
-                    "--write-media", str(part_mp3),
-                    "--write-subtitles", str(part_srt),
-                ],
-                timeout=90,
+            # Bersihkan file .part.* yang sempat terputus
+            for stale_part in audio_dir.glob(f"line_{idx:02d}_*.part.*"):
+                stale_part.unlink(missing_ok=True)
+            legacy = sorted(
+                (
+                    p for p in audio_dir.glob(f"line_{idx:02d}_*.mp3")
+                    if not p.name.endswith(".part.mp3") and p.stat().st_size > 0
+                ),
+                key=lambda p: p.stat().st_mtime,
             )
-            part_mp3.replace(mp3_path)
-            part_srt.replace(srt_path)
+            if reuse_existing_audio and legacy:
+                mp3_path = legacy[-1]
+                srt_path = mp3_path.with_suffix(".srt")
+            else:
+                part_mp3 = mp3_path.with_suffix(".part.mp3")
+                part_srt = srt_path.with_suffix(".part.srt")
+                print(
+                    f"Membuat suara baris {idx} ({speaker or 'narator'}, emosi={line_emotion}, "
+                    f"rate={voice_cfg['rate']}, pitch={voice_cfg['pitch']})...",
+                    flush=True,
+                )
+                try:
+                    _run(
+                        tts_cmd
+                        + [
+                            "--voice", voice_cfg["voice"],
+                            f"--rate={voice_cfg['rate']}",
+                            f"--pitch={voice_cfg['pitch']}",
+                            "--text", text,
+                            "--write-media", str(part_mp3),
+                            "--write-subtitles", str(part_srt),
+                        ],
+                        timeout=45,
+                    )
+                    part_mp3.replace(mp3_path)
+                    part_srt.replace(srt_path)
+                except (RuntimeError, subprocess.TimeoutExpired):
+                    part_mp3.unlink(missing_ok=True)
+                    part_srt.unlink(missing_ok=True)
+                    if legacy:
+                        mp3_path = legacy[-1]
+                        srt_path = mp3_path.with_suffix(".srt")
+                        print(f"  [Offline fallback] Memakai cache suara terbaru: {mp3_path.name}", flush=True)
+                    else:
+                        raise
 
         dur = _probe_duration(mp3_path)
         start_t = cursor
@@ -234,11 +350,12 @@ def _prepare_audio_timeline(lines, actor_specs, char_names, audio_dir, external_
             "speaker": speaker,
             "speaker_label": speaker_label,
             "text": text,
+            "emotion": line_emotion,
             "start": start_t,
             "end": end_t,
         })
 
-        parsed = _parse_srt(srt_path)
+        parsed = _parse_srt(srt_path) if srt_path.exists() else []
         if parsed:
             for s0, s1, stext in parsed:
                 subtitle_cues.append({
@@ -256,7 +373,7 @@ def _prepare_audio_timeline(lines, actor_specs, char_names, audio_dir, external_
             })
 
         segments.append((start_t, mp3_path))
-        cursor = end_t + gap
+        cursor = end_t + gap + extra_gap
 
     total_duration = max(5.0, (cursor - gap if segments else lead_in + 2.0) + tail_out)
 
