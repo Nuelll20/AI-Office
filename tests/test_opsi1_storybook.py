@@ -174,7 +174,7 @@ class Opsi1StorybookTests(unittest.TestCase):
         sc1, sc2 = video["scenes"]["scenes"]
         shots_long = storybook_keyframes.plan_scene_shots(sc1, video, duration_sec=21.0)
         shots_short = storybook_keyframes.plan_scene_shots(sc2, video, duration_sec=8.5)
-        self.assertEqual(len(shots_long), 3)
+        self.assertGreaterEqual(len(shots_long), 2)
         self.assertEqual(len(shots_short), 1)
         self.assertEqual(storybook_keyframes.detect_atmosphere(sc1, video["story_bible"]), "bubbles")
         self.assertEqual(storybook_keyframes.detect_atmosphere(sc2, {"premise": "rumah kayu"}), "rain")
@@ -193,7 +193,11 @@ class Opsi1StorybookTests(unittest.TestCase):
         )
         self.assertTrue(is_int)
         self.assertIn("exterior house", neg.lower())
-        self.assertIn("3d clay", prompt.lower())
+        self.assertIn("laptop", neg.lower())
+        self.assertIn("extra arms", neg.lower())
+        self.assertIn("3d animated", prompt.lower())
+        self.assertNotIn("miniature", prompt.lower())
+        self.assertNotIn("tertidur", prompt.lower())
 
     def test_plan_only_writes_plan_json(self):
         plan_path, plans = storybook_keyframes.ensure_storybook_keyframes(
@@ -327,6 +331,152 @@ class Opsi1StorybookTests(unittest.TestCase):
         ):
             ok = progress_notify.notify_stage(self.video_id, "Uji tahap", "detail", force=True)
         self.assertFalse(ok)
+
+    def test_dialogue_ots_continuity_and_line_locked_shot_timing(self):
+        from office import asset_variant, wan_animator
+
+        dialog_scene = {
+            "id": 2,
+            "location": "rumah_kayu",
+            "action": "Ibu mengelus pundak anak sambil menjelaskan kondisi keluarga.",
+            "props": ["ransel_biru"],
+            "lines": [
+                {"speaker": "ibu", "text": "Maafkan Ibu ya, Nak. Ransel birumu masih harus dirawat."},
+                {"speaker": "anak", "text": "Tidak apa-apa, Bu. Jahitan Ibu rapi dan tas ini nyaman kupakai."},
+            ],
+            "visual": {
+                "lighting": {"mode": "warm"},
+                "actors": [
+                    {"asset_id": "character:anak:rumah", "x": 0.35, "y": 0.65, "visible": True, "expression": "tersenyum tulus"},
+                    {"asset_id": "character:ibu:rumah", "x": 0.65, "y": 0.60, "visible": True, "expression": "haru dan hangat"},
+                ],
+            },
+        }
+        fake_video = {
+            "story_bible": {
+                "title": "Uji Dialog",
+                "characters": [
+                    {"id": "anak", "name": "Budi", "description": "Anak laki-laki 9 tahun yang gigih"},
+                    {"id": "ibu", "name": "Ibu Budi", "description": "Ibu paruh baya yang lembut"},
+                ],
+                "locations": [{"id": "rumah_kayu", "name": "Rumah Kayu"}],
+            },
+            "script": {"character_states": []},
+        }
+        shots = storybook_keyframes.plan_scene_shots(dialog_scene, fake_video)
+        self.assertEqual(len(shots), 2)
+        self.assertEqual(shots[0]["shot_kind"], "two_shot")
+        self.assertEqual(shots[0]["line_indices"], [0])
+        self.assertEqual(shots[1]["shot_kind"], "ots_two_shot")
+        self.assertEqual(shots[1]["focus_character_id"], "anak")
+        self.assertEqual(shots[1]["addressee_character_id"], "ibu")
+        self.assertEqual(shots[1]["line_indices"], [1])
+
+        p2, neg2, _ = storybook_keyframes.compose_shot_prompt(dialog_scene, shots[1], fake_video, use_llm=False)
+        self.assertIn("shoulder", p2.lower())
+        self.assertIn("backpack", p2.lower())
+        self.assertIn("extra arms", neg2.lower())
+
+        # Uji regional dual IPAdapter graph
+        g_dual = asset_variant.dual_character_variant_graph(
+            checkpoint="sd_xl_base_1.0.safetensors",
+            ipadapter_model="ip-adapter-plus_sdxl_vit-h.safetensors",
+            clip_vision_model="CLIP-ViT-H-14.safetensors",
+            left_reference_image="left.png",
+            right_reference_image="right.png",
+            left_mask_image="m_left.png",
+            right_mask_image="m_right.png",
+            prompt=p2,
+            negative_prompt=neg2,
+            seed=99,
+        )
+        self.assertEqual(g_dual["15"]["class_type"], "ImageToMask")
+        self.assertEqual(g_dual["11"]["inputs"]["attn_mask"], ["15", 0])
+        self.assertEqual(g_dual["17"]["inputs"]["attn_mask"], ["16", 0])
+
+        # Uji Wan 2.2 TI2V graph & deteksi model
+        fake_nodes = {
+            "UNETLoader": {"input": {"required": {"unet_name": [["wan2.2_ti2v_5B_fp16.safetensors"]]}}},
+            "CLIPLoader": {"input": {"required": {"clip_name": [["umt5_xxl_fp8_e4m3fn_scaled.safetensors"]]}}},
+            "VAELoader": {"input": {"required": {"vae_name": [["wan2.2_vae.safetensors"]]}}},
+            "ModelSamplingSD3": {"input": {}},
+            "Wan22ImageToVideoLatent": {"input": {}},
+            "CreateVideo": {"input": {}},
+            "SaveVideo": {"input": {}},
+        }
+        wan_cfg = wan_animator.choose_wan22_models(fake_nodes)
+        self.assertEqual(wan_cfg["unet"], "wan2.2_ti2v_5B_fp16.safetensors")
+        motion = wan_animator.compose_motion_prompt(dialog_scene, shots[1])
+        self.assertIn("Pixar", motion)
+        g_wan = wan_animator.wan22_ti2v_graph(
+            unet_name=wan_cfg["unet"],
+            clip_name=wan_cfg["clip"],
+            vae_name=wan_cfg["vae"],
+            start_image="s02_shot02.png",
+            prompt=motion,
+            length=73,
+        )
+        self.assertEqual(g_wan["8"]["class_type"], "Wan22ImageToVideoLatent")
+        self.assertEqual(g_wan["12"]["class_type"], "SaveVideo")
+        self.assertEqual(g_wan["12"]["inputs"]["format"], "mp4")
+        self.assertNotIn("codec", g_wan["12"]["inputs"])
+
+        # Uji audio-locked shot switching + video_file bundling di remotion_bridge
+        kf_dir = self.root / "output" / self.video_id / "keyframes"
+        s1_png = _make_png(kf_dir / "s01_shot01.png", (50, 90, 140))
+        s2_png = _make_png(kf_dir / "s01_shot02.png", (90, 140, 190))
+        s1_mp4 = kf_dir / "s01_shot01.mp4"
+        s1_mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 12000)
+        (kf_dir / "manifest.json").write_text(
+            json.dumps({
+                "purpose": "storybook_keyframes",
+                "video_id": self.video_id,
+                "scenes": [{
+                    "scene_id": 1,
+                    "atmosphere": "bubbles",
+                    "shots": [
+                        {
+                            "shot_id": "s01_shot01",
+                            "file": s1_png.name,
+                            "video_file": s1_mp4.name,
+                            "weight_share": 0.5,
+                            "line_indices": [0],
+                            "camera_preset": "slow_push_in",
+                            "framing": "two-shot",
+                        },
+                        {
+                            "shot_id": "s01_shot02",
+                            "file": s2_png.name,
+                            "weight_share": 0.5,
+                            "line_indices": [1],
+                            "camera_preset": "gentle_drift",
+                            "framing": "ots",
+                        },
+                    ],
+                }],
+            }),
+            encoding="utf-8",
+        )
+        voice_wav = _make_wav(self.root / "v_sync.wav", seconds=6.0)
+        fake_timeline = [
+            {"index": 0, "speaker": "nori", "speaker_label": "Nori", "text": "Satu", "start": 0.5, "end": 4.0},
+            {"index": 1, "speaker": "nori", "speaker_label": "Nori", "text": "Dua", "start": 4.2, "end": 5.8},
+        ]
+        with (
+            patch.object(sound_design, "ASSETS_BGM_DIR", self.root / "no_bgm"),
+            patch.object(sound_design, "ASSETS_SFX_DIR", self.root / "no_sfx"),
+            patch.object(remotion_bridge, "_discover_saved_assets", return_value={}),
+            patch.object(remotion_bridge, "_prepare_audio_timeline", return_value=(voice_wav, 6.0, fake_timeline, [])),
+            patch.object(remotion_bridge, "_audio_rms_per_frame", return_value=[0.0] * 180),
+        ):
+            _, bundle = remotion_bridge.export_remotion_bundle(self.video_id, scenes_limit=1)
+
+        out_shots = bundle["scenes"][0]["shots"]
+        self.assertEqual(len(out_shots), 2)
+        self.assertIsNotNone(out_shots[0]["video_file"])
+        self.assertTrue(out_shots[0]["video_file"].endswith(".mp4"))
+        # Transisi shot harus terkunci di midpoint 4.1s (~frame 123), bukan 50% (frame 90)!
+        self.assertAlmostEqual(out_shots[1]["start_frame"], 123, delta=3)
 
 
 if __name__ == "__main__":

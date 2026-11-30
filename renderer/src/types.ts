@@ -97,6 +97,7 @@ export type SubtitleCue = {
 export type StorybookShot = {
   readonly shot_id: string;
   readonly file: string;
+  readonly video_file?: string | null;
   readonly start_frame: number;
   readonly duration_frames: number;
   readonly camera_preset:

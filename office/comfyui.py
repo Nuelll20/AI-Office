@@ -44,6 +44,10 @@ class ComfyUI:
         seed=42,
         *,
         negative_prompt=None,
+        width=576,
+        height=1024,
+        steps=20,
+        cfg=7.0,
     ):
         if not prompt.strip():
             raise ValueError("Prompt tidak boleh kosong.")
@@ -73,6 +77,10 @@ class ComfyUI:
             prompt,
             seed,
             negative_prompt=negative_prompt,
+            width=width,
+            height=height,
+            steps=steps,
+            cfg=cfg,
         )
 
         result = self.call(
@@ -166,6 +174,10 @@ def workflow(
     seed,
     *,
     negative_prompt=None,
+    width=576,
+    height=1024,
+    steps=20,
+    cfg=7.0,
 ):
     def node(kind, **inputs):
         return {
@@ -199,8 +211,8 @@ def workflow(
         ),
         "4": node(
             "EmptyLatentImage",
-            width=576,
-            height=1024,
+            width=int(width),
+            height=int(height),
             batch_size=1,
         ),
         "5": node(
@@ -210,8 +222,8 @@ def workflow(
             negative=["3", 0],
             latent_image=["4", 0],
             seed=seed,
-            steps=20,
-            cfg=7.0,
+            steps=int(steps),
+            cfg=float(cfg),
             sampler_name="dpmpp_2m",
             scheduler="karras",
             denoise=1.0,

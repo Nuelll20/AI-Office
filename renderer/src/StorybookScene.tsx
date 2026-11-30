@@ -3,12 +3,13 @@ import {
   AbsoluteFill,
   Easing,
   Img,
+  Sequence,
   interpolate,
   staticFile,
   useCurrentFrame,
   useVideoConfig,
 } from "remotion";
-import { Audio } from "@remotion/media";
+import { Audio, Video } from "@remotion/media";
 import type {
   AtmosphereKind,
   SceneBundle,
@@ -276,12 +277,13 @@ const CinematicSubtitle: React.FC<{
   );
 };
 
-/** Satu shot sinematik 3D clay dengan gerak kamera halus & crossfade. */
+/** Satu shot sinematik 3D (klip video bergerak Wan 2.2 bila tersedia, atau keyframe PNG + gerak kamera halus). */
 const StorybookShotLayer: React.FC<{
   readonly shot: StorybookShot;
   readonly isFirst: boolean;
 }> = ({ shot, isFirst }) => {
   const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
   const localF = frame - shot.start_frame;
   const dur = Math.max(15, shot.duration_frames);
 
@@ -296,35 +298,45 @@ const StorybookShotLayer: React.FC<{
     easing: Easing.bezier(0.25, 0.08, 0.25, 1),
   });
 
-  let scale = 1.05;
+  const hasVideo = Boolean(shot.video_file);
+  const tSec = Math.max(0, localF) / fps;
+  const breathY = Math.sin(tSec * 1.45) * (hasVideo ? 2.5 : 5.5);
+
+  let scale = hasVideo ? 1.02 : 1.05;
   let tx = 0;
   let ty = 0;
 
-  switch (shot.camera_preset) {
-    case "slow_push_in":
-      scale = interpolate(progress, [0, 1], [1.02, 1.13]);
-      ty = interpolate(progress, [0, 1], [12, -16]);
-      break;
-    case "slow_pull_out":
-      scale = interpolate(progress, [0, 1], [1.14, 1.02]);
-      ty = interpolate(progress, [0, 1], [-14, 10]);
-      break;
-    case "pan_right":
-      scale = 1.12;
-      tx = interpolate(progress, [0, 1], [46, -46]);
-      ty = interpolate(progress, [0, 1], [6, -6]);
-      break;
-    case "pan_left":
-      scale = 1.12;
-      tx = interpolate(progress, [0, 1], [-46, 46]);
-      ty = interpolate(progress, [0, 1], [-6, 6]);
-      break;
-    default:
-      // gentle_drift
-      scale = interpolate(progress, [0, 1], [1.04, 1.1]);
-      tx = interpolate(progress, [0, 1], [-18, 18]);
-      ty = interpolate(progress, [0, 1], [8, -10]);
-      break;
+  if (hasVideo) {
+    // Klip Wan 2.2 sudah memiliki gerakan karakter & kamera nyata -> beri drift sangat halus saja
+    scale = interpolate(progress, [0, 1], [1.02, 1.06]);
+    ty = interpolate(progress, [0, 1], [4, -6]) + breathY;
+  } else {
+    switch (shot.camera_preset) {
+      case "slow_push_in":
+        scale = interpolate(progress, [0, 1], [1.03, 1.15]);
+        ty = interpolate(progress, [0, 1], [14, -18]) + breathY;
+        break;
+      case "slow_pull_out":
+        scale = interpolate(progress, [0, 1], [1.16, 1.03]);
+        ty = interpolate(progress, [0, 1], [-16, 12]) + breathY;
+        break;
+      case "pan_right":
+        scale = 1.14;
+        tx = interpolate(progress, [0, 1], [54, -54]);
+        ty = interpolate(progress, [0, 1], [8, -8]) + breathY;
+        break;
+      case "pan_left":
+        scale = 1.14;
+        tx = interpolate(progress, [0, 1], [-54, 54]);
+        ty = interpolate(progress, [0, 1], [-8, 8]) + breathY;
+        break;
+      default:
+        // gentle_drift
+        scale = interpolate(progress, [0, 1], [1.05, 1.12]);
+        tx = interpolate(progress, [0, 1], [-22, 22]);
+        ty = interpolate(progress, [0, 1], [10, -12]) + breathY;
+        break;
+    }
   }
 
   const fadeIn = isFirst
@@ -334,20 +346,35 @@ const StorybookShotLayer: React.FC<{
         extrapolateRight: "clamp",
       });
 
+  const mediaStyle: React.CSSProperties = {
+    position: "absolute",
+    inset: 0,
+    width: "100%",
+    height: "100%",
+    objectFit: "cover",
+    transform: `translate(${tx.toFixed(2)}px, ${ty.toFixed(2)}px) scale(${scale.toFixed(4)})`,
+    transformOrigin: "50% 48%",
+  };
+
   return (
     <AbsoluteFill style={{ opacity: fadeIn, overflow: "hidden" }}>
-      <Img
-        src={staticFile(shot.file)}
-        style={{
-          position: "absolute",
-          inset: 0,
-          width: "100%",
-          height: "100%",
-          objectFit: "cover",
-          transform: `translate(${tx.toFixed(2)}px, ${ty.toFixed(2)}px) scale(${scale.toFixed(4)})`,
-          transformOrigin: "50% 48%",
-        }}
-      />
+      {shot.video_file ? (
+        <Sequence
+          from={Math.max(0, shot.start_frame)}
+          durationInFrames={dur + SHOT_FADE_FRAMES + 6}
+          layout="none"
+        >
+          <Video
+            src={staticFile(shot.video_file)}
+            muted
+            loop
+            playbackRate={0.78}
+            style={mediaStyle}
+          />
+        </Sequence>
+      ) : (
+        <Img src={staticFile(shot.file)} style={mediaStyle} />
+      )}
     </AbsoluteFill>
   );
 };

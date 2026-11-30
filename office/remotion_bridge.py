@@ -411,12 +411,43 @@ def export_remotion_bundle(
         if shot not in ("wide", "medium", "close_up", "detail"):
             shot = "medium"
 
-        # Kumpulkan keyframe shot Opsi 1 (jika sudah dirender di ComfyUI)
+        # Kumpulkan keyframe shot Opsi 1 / Wan 2.2 (sinkron eksak ke timeline dialog & narasi!)
         shots_out = []
         raw_shots = storybook_keyframes.get(sc_num) or []
         if raw_shots:
-            total_w = sum(max(0.1, float(sh.get("weight_share", 1.0))) for sh in raw_shots)
-            cur_f = 0
+            # Hitung batas frame per shot: prioritaskan sinkronisasi eksak ke `line_indices` pada timeline audio!
+            line_by_idx = {int(ln["index"]): ln for ln in timeline_lines if "index" in ln}
+            has_line_sync = (
+                len(raw_shots) >= 2
+                and all(isinstance(sh.get("line_indices"), list) and len(sh["line_indices"]) > 0 for sh in raw_shots)
+                and all(int(sh["line_indices"][0]) in line_by_idx for sh in raw_shots)
+            )
+            boundaries = [0]
+            if has_line_sync:
+                for idx_sh in range(len(raw_shots) - 1):
+                    prev_last = line_by_idx.get(int(raw_shots[idx_sh]["line_indices"][-1]))
+                    next_first = line_by_idx.get(int(raw_shots[idx_sh + 1]["line_indices"][0]))
+                    if prev_last and next_first:
+                        cut_sec = 0.5 * (float(prev_last["end"]) + float(next_first["start"]))
+                    elif next_first:
+                        cut_sec = float(next_first["start"])
+                    else:
+                        cut_sec = total_duration * ((idx_sh + 1) / len(raw_shots))
+                    cut_f = int(round(cut_sec * FPS))
+                    min_f = boundaries[-1] + 24
+                    max_f = max(min_f, duration_frames - 24 * (len(raw_shots) - 1 - idx_sh))
+                    boundaries.append(max(min_f, min(max_f, cut_f)))
+                boundaries.append(duration_frames)
+            else:
+                total_w = sum(max(0.1, float(sh.get("weight_share", 1.0))) for sh in raw_shots)
+                cur_f = 0
+                for idx_sh, sh in enumerate(raw_shots[:-1]):
+                    share = max(0.1, float(sh.get("weight_share", 1.0))) / total_w
+                    dur_f = max(24, int(round(duration_frames * share)))
+                    cur_f = min(duration_frames - 24 * (len(raw_shots) - 1 - idx_sh), cur_f + dur_f)
+                    boundaries.append(max(boundaries[-1] + 24, cur_f))
+                boundaries.append(duration_frames)
+
             for idx_sh, sh in enumerate(raw_shots):
                 src_img = Path(sh["abs_path"])
                 sh_tag = hashlib.sha1(f"{src_img.stat().st_size}:{src_img.name}".encode("utf-8")).hexdigest()[:8]
@@ -424,23 +455,32 @@ def export_remotion_bundle(
                 pub_shot_dst = public_dir / pub_shot_name
                 if not pub_shot_dst.exists():
                     shutil.copy2(src_img, pub_shot_dst)
-                if idx_sh == len(raw_shots) - 1:
-                    dur_f = max(15, duration_frames - cur_f)
-                else:
-                    share = max(0.1, float(sh.get("weight_share", 1.0))) / total_w
-                    dur_f = max(24, int(round(duration_frames * share)))
+
+                video_rel = None
+                if sh.get("video_abs_path"):
+                    src_vid = Path(sh["video_abs_path"])
+                    if src_vid.exists() and src_vid.stat().st_size > 10_000:
+                        v_tag = hashlib.sha1(f"{src_vid.stat().st_size}:{src_vid.name}".encode("utf-8")).hexdigest()[:8]
+                        pub_vid_name = f"vid_{re.sub(r'[^a-zA-Z0-9_-]+', '_', sh['shot_id'])}_{v_tag}{src_vid.suffix}"
+                        pub_vid_dst = public_dir / pub_vid_name
+                        if not pub_vid_dst.exists():
+                            shutil.copy2(src_vid, pub_vid_dst)
+                        video_rel = f"{rel_prefix}/{pub_vid_name}"
+
+                start_f = boundaries[idx_sh]
+                dur_f = max(15, boundaries[idx_sh + 1] - start_f)
                 cam_preset = sh.get("camera_preset", "slow_push_in")
                 if cam_preset not in ("slow_push_in", "slow_pull_out", "pan_right", "pan_left", "gentle_drift"):
                     cam_preset = "slow_push_in"
                 shots_out.append({
                     "shot_id": sh["shot_id"],
                     "file": f"{rel_prefix}/{pub_shot_name}",
-                    "start_frame": cur_f,
+                    "video_file": video_rel,
+                    "start_frame": start_f,
                     "duration_frames": dur_f,
                     "camera_preset": cam_preset,
                     "framing": str(sh.get("framing") or ""),
                 })
-                cur_f += dur_f
 
         atmosphere = detect_atmosphere(sc, bible)
 
