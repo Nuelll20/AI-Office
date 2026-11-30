@@ -16,12 +16,13 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from . import db, events, telegram
+from . import db, events, progress_notify, telegram
 from .config import OUTPUT_DIR
 from .location_assets import ensure_locations
 from .remotion_bridge import remotion_available, render_with_remotion
 from .scene_render import HEIGHT, WIDTH, render_scene_clip
 from .story_worker import worker_lock
+from .storybook_keyframes import ensure_storybook_keyframes
 
 TELEGRAM_SAFE_BYTES = 48 * 1024 * 1024
 
@@ -182,7 +183,14 @@ def _claim_job(video_id=None, source="telegram"):
             return chosen
 
 
-def produce_video(video_id, *, use_comfyui=True, send_to_telegram=True, engine="auto"):
+def produce_video(
+    video_id,
+    *,
+    use_comfyui=True,
+    send_to_telegram=True,
+    engine="auto",
+    visual_mode="auto",
+):
     """Jalankan seluruh tahap produksi video untuk satu video_id yang sudah diklaim."""
     video = db.get_video(video_id)
     if not video:
@@ -202,24 +210,62 @@ def produce_video(video_id, *, use_comfyui=True, send_to_telegram=True, engine="
         if engine == "auto"
         else engine
     )
+    chosen_visual = (
+        ("storybook" if chosen_engine == "remotion" else "rig")
+        if visual_mode == "auto"
+        else visual_mode
+    )
 
     try:
-        # 1. Bayu merender latar lokasi unik di ComfyUI
+        # 1. Bayu merender keyframe 3D Clay (Opsi 1) atau latar lokasi via ComfyUI
         location_map = {}
+        keyframes_rendered = 0
         if use_comfyui:
-            events.emit("bayu", "say", f"Memulai render latar lokasi {video_id} ({title}).", video_id=video_id)
-            location_map = ensure_locations(video_id, emit_events=True)
-            events.emit("bayu", "walk_to", f"Latar lokasi {video_id} selesai, diserahkan ke Sari.", target="sari", video_id=video_id)
-            events.emit("bayu", "back", "Kembali ke meja visual.", video_id=video_id)
+            if chosen_visual == "storybook":
+                events.emit(
+                    "bayu",
+                    "say",
+                    f"Memulai render keyframe 3D Clay Storybook {video_id} ({title}).",
+                    video_id=video_id,
+                )
+                if send_to_telegram:
+                    progress_notify.notify_stage(
+                        video_id,
+                        "🎨 Bayu mulai merender ilustrasi 3D Clay (Opsi 1) di ComfyUI...",
+                        f"{len(scenes)} scene akan dirender dengan IPAdapter untuk menjaga konsistensi tokoh.",
+                        video=video,
+                    )
+                _, kf_scenes = ensure_storybook_keyframes(video_id, emit_events=True)
+                keyframes_rendered = sum(len(sc.get("shots", [])) for sc in kf_scenes)
+                events.emit(
+                    "bayu",
+                    "walk_to",
+                    f"{keyframes_rendered} keyframe 3D Clay {video_id} selesai, diserahkan ke Sari.",
+                    target="sari",
+                    video_id=video_id,
+                )
+                events.emit("bayu", "back", "Kembali ke meja visual.", video_id=video_id)
+                if send_to_telegram:
+                    progress_notify.notify_stage(
+                        video_id,
+                        f"🖼️ Bayu selesai merender {keyframes_rendered} keyframe 3D Clay!",
+                        "Lanjut ke Sari untuk mixing suara (BGM + SFX) dan render MP4 via Remotion.",
+                        video=video,
+                    )
+            else:
+                events.emit("bayu", "say", f"Memulai render latar lokasi {video_id} ({title}).", video_id=video_id)
+                location_map = ensure_locations(video_id, emit_events=True)
+                events.emit("bayu", "walk_to", f"Latar lokasi {video_id} selesai, diserahkan ke Sari.", target="sari", video_id=video_id)
+                events.emit("bayu", "back", "Kembali ke meja visual.", video_id=video_id)
 
         final_mp4 = OUTPUT_DIR / video_id / "final.mp4"
 
         if chosen_engine == "remotion":
-            # 2-3. Sari merender seluruh video langsung via Remotion (SVG rig + TransitionSeries)
+            # 2-3. Sari merender seluruh video langsung via Remotion (Storybook 3D Clay / Rig + BGM + SFX)
             events.emit(
                 "sari",
                 "say",
-                f"Merender {len(scenes)} scene via Remotion untuk {video_id}: {title}...",
+                f"Merender {len(scenes)} scene via Remotion ({chosen_visual}) untuk {video_id}: {title}...",
                 video_id=video_id,
             )
             render_with_remotion(video_id, final_mp4, crf=20)
@@ -286,9 +332,11 @@ def produce_video(video_id, *, use_comfyui=True, send_to_telegram=True, engine="
             "video_id": video_id,
             "title": title,
             "engine": chosen_engine,
+            "visual_mode": chosen_visual,
             "status": new_status,
             "final_mp4": str(final_mp4),
             "scene_count": rendered_count,
+            "keyframes_rendered": keyframes_rendered,
             "locations_rendered": {k: str(v) for k, v in location_map.items()},
             "qc": qc_info,
             "telegram_sent": delivered,
@@ -304,10 +352,25 @@ def produce_video(video_id, *, use_comfyui=True, send_to_telegram=True, engine="
     except Exception as exc:
         db.update_video(video_id, status="render_failed")
         events.emit("sari", "say", f"Produksi {video_id} gagal: {str(exc)[:140]}", video_id=video_id)
+        if send_to_telegram:
+            progress_notify.notify_stage(
+                video_id,
+                "⚠️ Produksi video terhenti (render_failed).",
+                str(exc)[:180],
+                video=video,
+            )
         raise
 
 
-def process_next(*, video_id=None, source="telegram", use_comfyui=True, send_to_telegram=True, engine="auto"):
+def process_next(
+    *,
+    video_id=None,
+    source="telegram",
+    use_comfyui=True,
+    send_to_telegram=True,
+    engine="auto",
+    visual_mode="auto",
+):
     chosen = _claim_job(video_id=video_id, source=source)
     if not chosen:
         return None
@@ -316,6 +379,7 @@ def process_next(*, video_id=None, source="telegram", use_comfyui=True, send_to_
         use_comfyui=use_comfyui,
         send_to_telegram=send_to_telegram,
         engine=engine,
+        visual_mode=visual_mode,
     )
 
 
@@ -325,8 +389,9 @@ def main():
     parser.add_argument("--once", action="store_true", help="Ambil satu pekerjaan lalu berhenti")
     parser.add_argument("--source", choices=("telegram", "cli", "all"), default="telegram")
     parser.add_argument("--engine", choices=("auto", "remotion", "pillow"), default="auto")
-    parser.add_argument("--skip-comfyui", action="store_true", help="Lewati render latar ComfyUI")
-    parser.add_argument("--no-telegram", action="store_true", help="Jangan kirim video ke Telegram")
+    parser.add_argument("--visual-mode", choices=("auto", "storybook", "rig"), default="auto")
+    parser.add_argument("--skip-comfyui", action="store_true", help="Lewati render ComfyUI")
+    parser.add_argument("--no-telegram", action="store_true", help="Jangan kirim video/notif ke Telegram")
     parser.add_argument("--interval", type=float, default=4.0, help="Jeda polling (detik)")
     args = parser.parse_args()
 
@@ -344,19 +409,21 @@ def main():
                     use_comfyui=not args.skip_comfyui,
                     send_to_telegram=not args.no_telegram,
                     engine=args.engine,
+                    visual_mode=args.visual_mode,
                 )
                 if report is None:
                     print("Belum ada pekerjaan berstatus storyboard_ready.")
                 else:
                     print(
-                        f"SELESAI {report['video_id']} ({report['status']}, engine={report['engine']}): "
+                        f"SELESAI {report['video_id']} ({report['status']}, "
+                        f"engine={report['engine']}, mode={report['visual_mode']}): "
                         f"{report['final_mp4']} ({report['qc']['duration_sec']:.1f} dtk)"
                     )
                 return
 
             print(
                 f"Worker produksi Sari aktif (source={args.source}, engine={args.engine}, "
-                f"ComfyUI={'YA' if not args.skip_comfyui else 'TIDAK'}). "
+                f"mode={args.visual_mode}, ComfyUI={'YA' if not args.skip_comfyui else 'TIDAK'}). "
                 "Menunggu pekerjaan storyboard_ready... (Ctrl+C berhenti)",
                 flush=True,
             )
@@ -367,10 +434,12 @@ def main():
                         use_comfyui=not args.skip_comfyui,
                         send_to_telegram=not args.no_telegram,
                         engine=args.engine,
+                        visual_mode=args.visual_mode,
                     )
                     if report:
                         print(
-                            f"SELESAI {report['video_id']} ({report['status']}, engine={report['engine']}): "
+                            f"SELESAI {report['video_id']} ({report['status']}, "
+                            f"engine={report['engine']}, mode={report['visual_mode']}): "
                             f"{report['final_mp4']} ({report['qc']['duration_sec']:.1f} dtk)",
                             flush=True,
                         )

@@ -5,7 +5,7 @@ import json
 import time
 from contextlib import closing, contextmanager
 
-from . import db, story_planner
+from . import db, progress_notify, story_planner
 from .config import DATA_DIR, OUTPUT_DIR
 from .story_context import get_context, save_bible
 
@@ -329,6 +329,11 @@ def develop(video_id):
             flush=True,
         )
 
+    progress_notify.notify_stage(
+        video_id,
+        f"📘 Agus selesai menyusun Pedoman Cerita (revisi {revision}).",
+        f"{len(bible['characters'])} tokoh, {len(bible['locations'])} lokasi, {len(bible['beats'])} beat. Lanjut ke Rina untuk naskah.",
+    )
     return revision
 
 

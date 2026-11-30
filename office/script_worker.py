@@ -6,7 +6,7 @@ import time
 import uuid
 from contextlib import closing
 
-from . import db, story_script
+from . import db, progress_notify, story_script
 from .config import OUTPUT_DIR
 from .story_context import get_context
 from .story_planner import require_real
@@ -404,6 +404,11 @@ def develop(video_id):
             flush=True,
         )
 
+    progress_notify.notify_stage(
+        video_id,
+        f"📝 Rina & Sari selesai menyusun Naskah ({len(script['scenes'])} adegan).",
+        "Naskah lolos pemeriksaan QC Sari. Lanjut ke Bayu untuk Storyboard.",
+    )
     return script
 
 

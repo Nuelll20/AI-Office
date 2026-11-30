@@ -18,14 +18,16 @@ import {
   getActorMetrics,
   getWalkGroundSpeed,
 } from "./Actor";
+import { StorybookScene } from "./StorybookScene";
 import type { SceneBundle, SubtitleCue } from "./types";
 
 const SAD_PATTERN =
-  /sedih|ragu|lesu|kecewa|menangis|rendah|maaf|gagal|ejek|usang|sulit|berat|takut|khawatir|cemas|murung|menyesal|belum bisa|tidak mampu|lelah|letih|tertekan|malu|prihatin/;
+  /sedih|ragu|lesu|kecewa|rendah|maaf|gagal|ejek|usang|sulit|berat|takut|khawatir|cemas|murung|menyesal|belum bisa|tidak mampu|lelah|letih|tertekan|malu|prihatin/;
+const HAPPY_TEARS_PATTERN = /menangis haru|air mata.*berbuah manis|haru.*bangga|bersyukur dan bangga/;
 const RESILIENT_PATTERN =
   /tidak pernah surut|pantang menyerah|tetap melangkah|tidak menyerah|terus berjuang|pasti bisa/;
 const HAPPY_PATTERN =
-  /berhasil|lulus|bangga|bahagia|senang|gembira|syukur|juara|hebat|berbinar|lega/;
+  /berhasil|lulus|bangga|bahagia|senang|gembira|syukur|juara|hebat|berbinar|lega|berseri/;
 const WARM_PATTERN =
   /tidak apa-apa|terima kasih|kasih|hangat|menenangkan|tulus|lembut|haru|senyum|gigih|semangat|jangan menyerah|pasti bisa/;
 const FOCUSED_PATTERN = /fokus|tekad|konsentrasi|serius|tegas|tenang|teliti|tegap/;
@@ -43,6 +45,11 @@ const resolveExpression = (
   const lineLow = (activeLineText || "").toLowerCase();
   const exprLow = (actorExpr || "").toLowerCase();
   const isNarratorLine = activeSpeaker === null && Boolean(lineLow);
+
+  // "Menangis haru" / "bersyukur dan bangga" adalah ekspresi BAHAGIA/HARU, bukan sedih!
+  if (HAPPY_TEARS_PATTERN.test(exprLow) || HAPPY_TEARS_PATTERN.test(lineLow)) {
+    return "happy";
+  }
 
   // 1. Jika tokoh sedang mengucapkan kalimat sendiri, ekspresi mengikuti emosi kalimatnya
   if (isSpeaking && lineLow) {
@@ -863,9 +870,17 @@ const NotebookInsertLayer: React.FC<{
 
 export const StoryScene: React.FC<{
   readonly scene: SceneBundle;
-}> = ({ scene }) => {
+  readonly storyTitle?: string;
+}> = ({ scene, storyTitle }) => {
   const frame = useCurrentFrame();
   const { fps, durationInFrames } = useVideoConfig();
+
+  // Opsi 1 (Animated Storybook 3D Clay): jika scene sudah memiliki keyframe shot ComfyUI,
+  // langsung tampilkan StorybookScene sinematik tanpa overlay boneka 2D!
+  if (scene.shots && scene.shots.length > 0) {
+    return <StorybookScene scene={scene} storyTitle={storyTitle} />;
+  }
+
   const t = frame / fps;
 
   // RMS suara dengan noise-gate ketat agar mulut tidak komat-kamit saat jeda/hening
@@ -1133,13 +1148,18 @@ export const StoryScene: React.FC<{
               const groundY = isLowFloorFacade ? 1720 : 1730;
               actorH = Math.round(760 * ageScale);
               const scale = actorH / ACTOR_VIEWBOX_H;
-              posX = isLowFloorFacade
+              const isHug = actor.pose === "hug";
+              posX = isHug
                 ? idx === 0
-                  ? 365
-                  : 685
-                : idx === 0
-                  ? 340
-                  : 740;
+                  ? 465
+                  : 585
+                : isLowFloorFacade
+                  ? idx === 0
+                    ? 365
+                    : 685
+                  : idx === 0
+                    ? 340
+                    : 740;
               actorFacing = idx === 0 ? "right" : "left";
               top = Math.round(groundY - metrics.feetY * scale);
             } else {

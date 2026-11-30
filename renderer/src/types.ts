@@ -94,6 +94,28 @@ export type SubtitleCue = {
   readonly text: string;
 };
 
+export type StorybookShot = {
+  readonly shot_id: string;
+  readonly file: string;
+  readonly start_frame: number;
+  readonly duration_frames: number;
+  readonly camera_preset:
+    | "slow_push_in"
+    | "slow_pull_out"
+    | "pan_right"
+    | "pan_left"
+    | "gentle_drift";
+  readonly framing: string;
+};
+
+export type AtmosphereKind =
+  | "rain"
+  | "lamp"
+  | "sunbeams"
+  | "bubbles"
+  | "celebration"
+  | "none";
+
 export type SceneBundle = {
   readonly id: number;
   readonly beat_id: string;
@@ -102,6 +124,7 @@ export type SceneBundle = {
   readonly shot: "wide" | "medium" | "close_up" | "detail";
   readonly camera_motion: "static" | "push_in" | "pan_left" | "pan_right";
   readonly lighting_mode: "warm" | "day" | "night" | "dark" | "dusk";
+  readonly atmosphere?: AtmosphereKind;
   readonly is_indoor: boolean;
   readonly is_seated_desk: boolean;
   readonly show_notebook_insert: boolean;
@@ -109,6 +132,7 @@ export type SceneBundle = {
   readonly is_sleeping: boolean;
   readonly background_file: string | null;
   readonly background_is_interior?: boolean;
+  readonly shots?: readonly StorybookShot[];
   readonly audio_file: string | null;
   readonly duration_sec: number;
   readonly duration_frames: number;
@@ -124,5 +148,7 @@ export type StoryBundleProps = {
   readonly title: string;
   readonly fps: number;
   readonly transition_frames: number;
+  readonly render_mode?: "storybook" | "rig";
+  readonly bgm_file?: string | null;
   readonly scenes: readonly SceneBundle[];
 };

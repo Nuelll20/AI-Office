@@ -26,6 +26,17 @@ from .scene_render import (
     _discover_saved_assets,
     _prepare_audio_timeline,
 )
+from .sound_design import (
+    detect_scene_sfx,
+    ensure_bgm_wav,
+    ensure_sfx_wav,
+    infer_story_bgm_mood,
+    mix_voice_with_sfx,
+)
+from .storybook_keyframes import (
+    detect_atmosphere,
+    discover_storybook_keyframes,
+)
 
 RENDERER_DIR = ROOT / "renderer"
 PUBLIC_JOBS_DIR = RENDERER_DIR / "public" / "jobs"
@@ -174,8 +185,10 @@ def export_remotion_bundle(
     scenes_limit=None,
     transition_frames=8,
     reuse_existing_audio=False,
+    include_bgm=True,
+    include_sfx=True,
 ):
-    """Ekspor bundle JSON + aset media ke renderer/public/jobs/<video_id>/."""
+    """Ekspor bundle JSON + aset media (keyframe Opsi 1 / latar, audio + SFX + BGM) ke renderer/public/jobs/<video_id>/."""
     if not re.fullmatch(r"[A-Za-z0-9_-]+", video_id):
         raise ValueError("ID pekerjaan tidak valid.")
     video = db.get_video(video_id)
@@ -191,6 +204,7 @@ def export_remotion_bundle(
     char_names = {c["id"]: c.get("name", c["id"]) for c in bible.get("characters", [])}
     state_defs = {st["id"]: st for st in script.get("character_states", [])}
     saved_assets = _discover_saved_assets(video_id, video)
+    storybook_keyframes = discover_storybook_keyframes(video_id)
 
     public_dir = PUBLIC_JOBS_DIR / video_id
     public_dir.mkdir(parents=True, exist_ok=True)
@@ -258,14 +272,28 @@ def export_remotion_bundle(
             FPS,
         )
 
+        # Campurkan SFX lingkungan halus (hujan/langkah/pensil/gelembung) di bawah suara
+        # sambil tetap mempertahankan RMS & timing murni dari suara asli!
+        final_scene_wav = wav_path
+        if include_sfx:
+            try:
+                sfx_kind = detect_scene_sfx(sc, bible)
+                sfx_wav = audio_work_dir / f"sfx_{sfx_kind}.wav"
+                mixed_wav = audio_work_dir / "scene_audio_sfx.wav"
+                ensure_sfx_wav(sfx_kind, total_duration, sfx_wav)
+                mix_voice_with_sfx(wav_path, sfx_wav, mixed_wav)
+                final_scene_wav = mixed_wav
+            except Exception as exc:
+                print(f"Catatan SFX scene {sc_num} dilewati: {exc}", flush=True)
+
         # Salin WAV ke renderer/public/jobs/<video_id>/ dengan hash pendek (anti-stale browser cache)
-        wav_stat = Path(wav_path).stat()
+        wav_stat = Path(final_scene_wav).stat()
         wav_tag = hashlib.sha1(f"{wav_stat.st_size}:{wav_stat.st_mtime_ns}".encode("utf-8")).hexdigest()[:8]
         for old_wav in public_dir.glob(f"scene_{sc_num:02d}*.wav"):
             if old_wav.name != f"scene_{sc_num:02d}_{wav_tag}.wav":
                 old_wav.unlink(missing_ok=True)
         pub_audio_name = f"scene_{sc_num:02d}_{wav_tag}.wav"
-        shutil.copy2(wav_path, public_dir / pub_audio_name)
+        shutil.copy2(final_scene_wav, public_dir / pub_audio_name)
 
         # Analisis konteks adegan (perbaikan: tidur tidak pernah memicu insert buku!)
         combined = f"{action_text} {comp_text} {cond_text}".lower()
@@ -383,6 +411,39 @@ def export_remotion_bundle(
         if shot not in ("wide", "medium", "close_up", "detail"):
             shot = "medium"
 
+        # Kumpulkan keyframe shot Opsi 1 (jika sudah dirender di ComfyUI)
+        shots_out = []
+        raw_shots = storybook_keyframes.get(sc_num) or []
+        if raw_shots:
+            total_w = sum(max(0.1, float(sh.get("weight_share", 1.0))) for sh in raw_shots)
+            cur_f = 0
+            for idx_sh, sh in enumerate(raw_shots):
+                src_img = Path(sh["abs_path"])
+                sh_tag = hashlib.sha1(f"{src_img.stat().st_size}:{src_img.name}".encode("utf-8")).hexdigest()[:8]
+                pub_shot_name = f"shot_{re.sub(r'[^a-zA-Z0-9_-]+', '_', sh['shot_id'])}_{sh_tag}{src_img.suffix}"
+                pub_shot_dst = public_dir / pub_shot_name
+                if not pub_shot_dst.exists():
+                    shutil.copy2(src_img, pub_shot_dst)
+                if idx_sh == len(raw_shots) - 1:
+                    dur_f = max(15, duration_frames - cur_f)
+                else:
+                    share = max(0.1, float(sh.get("weight_share", 1.0))) / total_w
+                    dur_f = max(24, int(round(duration_frames * share)))
+                cam_preset = sh.get("camera_preset", "slow_push_in")
+                if cam_preset not in ("slow_push_in", "slow_pull_out", "pan_right", "pan_left", "gentle_drift"):
+                    cam_preset = "slow_push_in"
+                shots_out.append({
+                    "shot_id": sh["shot_id"],
+                    "file": f"{rel_prefix}/{pub_shot_name}",
+                    "start_frame": cur_f,
+                    "duration_frames": dur_f,
+                    "camera_preset": cam_preset,
+                    "framing": str(sh.get("framing") or ""),
+                })
+                cur_f += dur_f
+
+        atmosphere = detect_atmosphere(sc, bible)
+
         scene_bundles.append({
             "id": sc_num,
             "beat_id": str(sc.get("beat_id") or f"beat_{sc_num}"),
@@ -391,6 +452,7 @@ def export_remotion_bundle(
             "shot": shot,
             "camera_motion": cam_motion,
             "lighting_mode": lighting_mode,
+            "atmosphere": atmosphere,
             "is_indoor": is_indoor,
             "is_seated_desk": is_seated_desk,
             "show_notebook_insert": show_notebook_insert,
@@ -398,6 +460,7 @@ def export_remotion_bundle(
             "is_sleeping": is_sleeping,
             "background_file": bg_rel,
             "background_is_interior": background_is_interior,
+            "shots": shots_out,
             "audio_file": f"{rel_prefix}/{pub_audio_name}",
             "duration_sec": round(total_duration, 3),
             "duration_frames": duration_frames,
@@ -408,11 +471,36 @@ def export_remotion_bundle(
             "subtitles": subtitle_cues,
         })
 
+    # Siapkan BGM instrumental hangat kontinu lintas-scene
+    bgm_rel = None
+    if include_bgm and scene_bundles:
+        try:
+            tf_int = max(0, min(12, int(transition_frames)))
+            total_frames_all = sum(sc["duration_frames"] for sc in scene_bundles) - max(0, len(scene_bundles) - 1) * tf_int
+            total_video_sec = max(5.0, total_frames_all / FPS + 1.0)
+            bgm_mood = infer_story_bgm_mood(bible)
+            bgm_wav = OUTPUT_DIR / video_id / "audio" / f"bgm_{bgm_mood}.wav"
+            ensure_bgm_wav(bgm_mood, total_video_sec, bgm_wav)
+            bgm_stat = bgm_wav.stat()
+            bgm_tag = hashlib.sha1(f"{bgm_stat.st_size}:{bgm_mood}:{int(total_video_sec)}".encode("utf-8")).hexdigest()[:8]
+            for old_bgm in public_dir.glob("bgm_*.wav"):
+                if old_bgm.name != f"bgm_{bgm_mood}_{bgm_tag}.wav":
+                    old_bgm.unlink(missing_ok=True)
+            pub_bgm_name = f"bgm_{bgm_mood}_{bgm_tag}.wav"
+            shutil.copy2(bgm_wav, public_dir / pub_bgm_name)
+            bgm_rel = f"{rel_prefix}/{pub_bgm_name}"
+        except Exception as exc:
+            print(f"Catatan BGM dilewati: {exc}", flush=True)
+
+    render_mode = "storybook" if any(sc.get("shots") for sc in scene_bundles) else "rig"
+
     bundle = {
         "video_id": video_id,
         "title": str(bible.get("title") or video.get("idea") or video_id),
         "fps": FPS,
         "transition_frames": int(transition_frames),
+        "render_mode": render_mode,
+        "bgm_file": bgm_rel,
         "scenes": scene_bundles,
     }
 
@@ -443,6 +531,8 @@ def render_with_remotion(
     crf=20,
     timeout=1800,
     reuse_existing_audio=False,
+    include_bgm=True,
+    include_sfx=True,
 ):
     """Ekspor bundle lalu jalankan npx remotion render StoryVideo -> output_mp4."""
     if not remotion_available():
@@ -454,6 +544,8 @@ def render_with_remotion(
         video_id,
         scenes_limit=scenes_limit,
         reuse_existing_audio=reuse_existing_audio,
+        include_bgm=include_bgm,
+        include_sfx=include_sfx,
     )
     out_path = Path(output_mp4).resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -486,6 +578,8 @@ def main():
     parser.add_argument("--scenes", type=int, help="Batasi jumlah scene (misal 3 untuk uji cepat)")
     parser.add_argument("--export-only", action="store_true", help="Hanya ekspor JSON & aset tanpa render MP4")
     parser.add_argument("--reuse-audio", action="store_true", help="Pakai ulang cache suara lokal tanpa menghubungi Edge TTS")
+    parser.add_argument("--no-bgm", action="store_true", help="Nonaktifkan musik latar (BGM)")
+    parser.add_argument("--no-sfx", action="store_true", help="Nonaktifkan efek suara latar (SFX)")
     parser.add_argument("--out", help="Path output MP4 (default output/<id>/final_remotion.mp4)")
     parser.add_argument("--crf", type=int, default=20)
     args = parser.parse_args()
@@ -496,8 +590,10 @@ def main():
                 args.id,
                 scenes_limit=args.scenes,
                 reuse_existing_audio=args.reuse_audio,
+                include_bgm=not args.no_bgm,
+                include_sfx=not args.no_sfx,
             )
-            print(f"BUNDLE SIAP ({len(bundle['scenes'])} scene): {path}")
+            print(f"BUNDLE SIAP ({len(bundle['scenes'])} scene, mode={bundle.get('render_mode')}): {path}")
         else:
             target = args.out or (
                 OUTPUT_DIR / args.id / (f"preview_{args.scenes}scenes_remotion.mp4" if args.scenes else "final_remotion.mp4")
@@ -508,8 +604,10 @@ def main():
                 scenes_limit=args.scenes,
                 crf=args.crf,
                 reuse_existing_audio=args.reuse_audio,
+                include_bgm=not args.no_bgm,
+                include_sfx=not args.no_sfx,
             )
-            print(f"REMOTION SELESAI ({len(bundle['scenes'])} scene): {out_mp4}")
+            print(f"REMOTION SELESAI ({len(bundle['scenes'])} scene, mode={bundle.get('render_mode')}): {out_mp4}")
     except (RuntimeError, ValueError, KeyError, OSError) as exc:
         parser.exit(1, f"GAGAL: {exc}\n")
 

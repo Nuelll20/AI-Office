@@ -208,10 +208,12 @@ class EndToEndPipelineTests(unittest.TestCase):
                 use_comfyui=True,
                 send_to_telegram=True,
                 engine="remotion",
+                visual_mode="rig",
             )
 
         self.assertIsNotNone(report)
         self.assertEqual(report["engine"], "remotion")
+        self.assertEqual(report["visual_mode"], "rig")
         self.assertEqual(report["status"], "awaiting_approval")
         self.assertTrue(report["telegram_sent"])
         m_loc.assert_called_once()

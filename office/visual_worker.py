@@ -5,7 +5,7 @@ import json
 import time
 from contextlib import closing
 
-from . import db, story_visual
+from . import db, progress_notify, story_visual
 from .config import OUTPUT_DIR
 from .story_planner import require_real
 from .story_worker import log_events, worker_lock
@@ -324,6 +324,11 @@ def develop(video_id):
             flush=True,
         )
 
+    progress_notify.notify_stage(
+        video_id,
+        f"🎬 Bayu selesai menyusun Storyboard ({len(board['scenes'])} adegan, {len(board['assets'])} aset).",
+        "Siap masuk tahap render ilustrasi 3D Clay & video Remotion.",
+    )
     return board
 
 

@@ -23,12 +23,13 @@ def _call(method, payload, timeout=30):
         return json.load(r)
 
 
-def send(text):
+def send(text, *, chat_id=None):
     """Kirim pesan ke Telegram. Return True kalau sukses (tidak pernah raise)."""
     if not configured():
         return False
     try:
-        _call("sendMessage", {"chat_id": env("TELEGRAM_CHAT_ID"), "text": text})
+        target_chat = str(chat_id or env("TELEGRAM_CHAT_ID")).strip()
+        _call("sendMessage", {"chat_id": target_chat, "text": text})
         return True
     except Exception as e:
         token = env("TELEGRAM_BOT_TOKEN")
