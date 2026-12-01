@@ -149,7 +149,7 @@ export type StoryBundleProps = {
   readonly title: string;
   readonly fps: number;
   readonly transition_frames: number;
-  readonly render_mode?: "storybook" | "rig";
+  readonly render_mode?: "toon3d" | "storybook" | "rig";
   readonly bgm_file?: string | null;
   readonly scenes: readonly SceneBundle[];
 };

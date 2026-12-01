@@ -24,7 +24,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
-from . import db
+from . import db, gemini_tts
 from .actor_rig import OUTLINE, infer_actor_spec, render_actor
 from .asset_cutout import latest_proof
 from .config import OUTPUT_DIR
@@ -229,6 +229,7 @@ def _prepare_audio_timeline(
     lead_in=2.4,
     mood_hint="",
     reuse_existing_audio=False,
+    base_actor_specs=None,
 ):
     """Bangun audio WAV 48kHz + timeline dialog/subtitle dengan intonasi emosional."""
     audio_dir.mkdir(parents=True, exist_ok=True)
@@ -275,6 +276,7 @@ def _prepare_audio_timeline(
         return wav_out, total_duration, timeline_lines, subtitle_cues
 
     tts_cmd = _find_edge_tts()
+    use_gemini = gemini_tts.configured()
     segments = []
     timeline_lines = []
     subtitle_cues = []
@@ -285,62 +287,116 @@ def _prepare_audio_timeline(
         text = (line.get("text") or "").strip()
         if not text:
             continue
-        base_cfg = _voice_for_speaker(speaker, actor_specs)
+        base_cfg = _voice_for_speaker(speaker, base_actor_specs or actor_specs)
         voice_cfg, line_emotion, extra_gap = _apply_emotional_prosody(base_cfg, text, mood_hint)
-        key = hashlib.sha256(
-            json.dumps({"text": text, **voice_cfg}, ensure_ascii=False, sort_keys=True).encode("utf-8")
-        ).hexdigest()[:16]
-        mp3_path = audio_dir / f"line_{idx:02d}_{key}.mp3"
-        srt_path = audio_dir / f"line_{idx:02d}_{key}.srt"
+        media_path = None
+        srt_path = None
 
-        if not (mp3_path.exists() and srt_path.exists()):
-            # Bersihkan file .part.* yang sempat terputus
-            for stale_part in audio_dir.glob(f"line_{idx:02d}_*.part.*"):
-                stale_part.unlink(missing_ok=True)
-            legacy = sorted(
-                (
-                    p for p in audio_dir.glob(f"line_{idx:02d}_*.mp3")
-                    if not p.name.endswith(".part.mp3") and p.stat().st_size > 0
-                ),
-                key=lambda p: p.stat().st_mtime,
+        # 1. Prioritaskan Gemini 3.8 Flash TTS bila GEMINI_API_KEY aktif (jauh lebih natural & ekspresif!)
+        if use_gemini:
+            gem_voice = gemini_tts.voice_for_speaker(
+                speaker,
+                actor_specs,
+                base_actor_specs=base_actor_specs,
             )
-            if reuse_existing_audio and legacy:
-                mp3_path = legacy[-1]
-                srt_path = mp3_path.with_suffix(".srt")
+            gem_style = gemini_tts.style_for_emotion(
+                line_emotion,
+                is_narrator=not speaker,
+                spec=(actor_specs or {}).get(speaker),
+            )
+            gkey = hashlib.sha256(
+                json.dumps(
+                    {"provider": "gemini", "text": text, "voice": gem_voice, "style": gem_style},
+                    ensure_ascii=False,
+                    sort_keys=True,
+                ).encode("utf-8")
+            ).hexdigest()[:16]
+            gem_wav = audio_dir / f"line_{idx:02d}_gemini_{gkey}.wav"
+            if gem_wav.exists() and gem_wav.stat().st_size > 1024:
+                media_path = gem_wav
             else:
-                part_mp3 = mp3_path.with_suffix(".part.mp3")
-                part_srt = srt_path.with_suffix(".part.srt")
-                print(
-                    f"Membuat suara baris {idx} ({speaker or 'narator'}, emosi={line_emotion}, "
-                    f"rate={voice_cfg['rate']}, pitch={voice_cfg['pitch']})...",
-                    flush=True,
+                existing_gem = sorted(
+                    (
+                        p for p in audio_dir.glob(f"line_{idx:02d}_gemini_*.wav")
+                        if not p.name.endswith(".part") and p.stat().st_size > 1024
+                    ),
+                    key=lambda p: p.stat().st_mtime,
                 )
-                try:
-                    _run(
-                        tts_cmd
-                        + [
-                            "--voice", voice_cfg["voice"],
-                            f"--rate={voice_cfg['rate']}",
-                            f"--pitch={voice_cfg['pitch']}",
-                            "--text", text,
-                            "--write-media", str(part_mp3),
-                            "--write-subtitles", str(part_srt),
-                        ],
-                        timeout=45,
+                if reuse_existing_audio and existing_gem:
+                    media_path = existing_gem[-1]
+                else:
+                    print(
+                        f"Membuat suara Gemini TTS baris {idx} ({speaker or 'narator'}, "
+                        f"suara={gem_voice}, emosi={line_emotion})...",
+                        flush=True,
                     )
-                    part_mp3.replace(mp3_path)
-                    part_srt.replace(srt_path)
-                except (RuntimeError, subprocess.TimeoutExpired):
-                    part_mp3.unlink(missing_ok=True)
-                    part_srt.unlink(missing_ok=True)
-                    if legacy:
-                        mp3_path = legacy[-1]
-                        srt_path = mp3_path.with_suffix(".srt")
-                        print(f"  [Offline fallback] Memakai cache suara terbaru: {mp3_path.name}", flush=True)
-                    else:
-                        raise
+                    try:
+                        media_path = gemini_tts.synthesize_wav(
+                            text,
+                            gem_wav,
+                            voice=gem_voice,
+                            style=gem_style,
+                        )
+                    except Exception as exc:
+                        print(f"  [Fallback Edge TTS] Gemini TTS dilewati: {exc}", flush=True)
+                        media_path = None
 
-        dur = _probe_duration(mp3_path)
+        # 2. Fallback Edge TTS bila GEMINI_API_KEY tidak diset atau Gemini sedang offline/limit
+        if media_path is None:
+            key = hashlib.sha256(
+                json.dumps({"text": text, **voice_cfg}, ensure_ascii=False, sort_keys=True).encode("utf-8")
+            ).hexdigest()[:16]
+            mp3_path = audio_dir / f"line_{idx:02d}_{key}.mp3"
+            srt_path = audio_dir / f"line_{idx:02d}_{key}.srt"
+
+            if not (mp3_path.exists() and srt_path.exists()):
+                for stale_part in audio_dir.glob(f"line_{idx:02d}_*.part.*"):
+                    stale_part.unlink(missing_ok=True)
+                legacy = sorted(
+                    (
+                        p for p in audio_dir.glob(f"line_{idx:02d}_*.mp3")
+                        if not p.name.endswith(".part.mp3") and p.stat().st_size > 0
+                    ),
+                    key=lambda p: p.stat().st_mtime,
+                )
+                if reuse_existing_audio and legacy:
+                    mp3_path = legacy[-1]
+                    srt_path = mp3_path.with_suffix(".srt")
+                else:
+                    part_mp3 = mp3_path.with_suffix(".part.mp3")
+                    part_srt = srt_path.with_suffix(".part.srt")
+                    print(
+                        f"Membuat suara baris {idx} ({speaker or 'narator'}, emosi={line_emotion}, "
+                        f"rate={voice_cfg['rate']}, pitch={voice_cfg['pitch']})...",
+                        flush=True,
+                    )
+                    try:
+                        _run(
+                            tts_cmd
+                            + [
+                                "--voice", voice_cfg["voice"],
+                                f"--rate={voice_cfg['rate']}",
+                                f"--pitch={voice_cfg['pitch']}",
+                                "--text", text,
+                                "--write-media", str(part_mp3),
+                                "--write-subtitles", str(part_srt),
+                            ],
+                            timeout=45,
+                        )
+                        part_mp3.replace(mp3_path)
+                        part_srt.replace(srt_path)
+                    except (RuntimeError, subprocess.TimeoutExpired):
+                        part_mp3.unlink(missing_ok=True)
+                        part_srt.unlink(missing_ok=True)
+                        if legacy:
+                            mp3_path = legacy[-1]
+                            srt_path = mp3_path.with_suffix(".srt")
+                            print(f"  [Offline fallback] Memakai cache suara terbaru: {mp3_path.name}", flush=True)
+                        else:
+                            raise
+            media_path = mp3_path
+
+        dur = _probe_duration(media_path)
         start_t = cursor
         end_t = cursor + dur
         speaker_label = char_names.get(speaker, "") if speaker else ""
@@ -355,7 +411,7 @@ def _prepare_audio_timeline(
             "end": end_t,
         })
 
-        parsed = _parse_srt(srt_path) if srt_path.exists() else []
+        parsed = _parse_srt(srt_path) if (srt_path and srt_path.exists()) else []
         if parsed:
             for s0, s1, stext in parsed:
                 subtitle_cues.append({
@@ -372,7 +428,7 @@ def _prepare_audio_timeline(
                 "text": text,
             })
 
-        segments.append((start_t, mp3_path))
+        segments.append((start_t, media_path))
         cursor = end_t + gap + extra_gap
 
     total_duration = max(5.0, (cursor - gap if segments else lead_in + 2.0) + tail_out)

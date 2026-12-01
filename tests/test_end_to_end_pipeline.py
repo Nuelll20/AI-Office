@@ -182,7 +182,7 @@ class EndToEndPipelineTests(unittest.TestCase):
         fake_bg = Path(self.tmp.name) / "terumbu.png"
         fake_bg.write_bytes(b"fake-png")
 
-        def fake_remotion(video_id, out_mp4, *, scenes_limit=None, crf=20, timeout=1800):
+        def fake_remotion(video_id, out_mp4, *, scenes_limit=None, crf=20, timeout=1800, visual_mode="toon3d"):
             Path(out_mp4).parent.mkdir(parents=True, exist_ok=True)
             Path(out_mp4).write_bytes(b"remotion-mp4-bytes")
             return Path(out_mp4), {"scenes": [{}]}

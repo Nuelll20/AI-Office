@@ -211,16 +211,17 @@ def produce_video(
         else engine
     )
     chosen_visual = (
-        ("storybook" if chosen_engine == "remotion" else "rig")
+        ("toon3d" if chosen_engine == "remotion" else "rig")
         if visual_mode == "auto"
         else visual_mode
     )
 
     try:
-        # 1. Bayu merender keyframe 3D Clay (Opsi 1) atau latar lokasi via ComfyUI
+        # 1. Mode toon3d langsung merender dunia 3D Diorama di Remotion (super cepat tanpa antre ComfyUI!).
+        #    Mode storybook / rig tetap bisa menggunakan ComfyUI bila dipilih secara eksplisit.
         location_map = {}
         keyframes_rendered = 0
-        if use_comfyui:
+        if use_comfyui and chosen_visual != "toon3d":
             if chosen_visual == "storybook":
                 events.emit(
                     "bayu",
@@ -261,17 +262,17 @@ def produce_video(
         final_mp4 = OUTPUT_DIR / video_id / "final.mp4"
 
         if chosen_engine == "remotion":
-            # 2-3. Sari merender seluruh video langsung via Remotion (Storybook 3D Clay / Rig + BGM + SFX)
+            # 2-3. Sari merender seluruh video langsung via Remotion (Toon 3D Diorama / Storybook / Rig + BGM + SFX)
             events.emit(
                 "sari",
                 "say",
                 f"Merender {len(scenes)} scene via Remotion ({chosen_visual}) untuk {video_id}: {title}...",
                 video_id=video_id,
             )
-            render_with_remotion(video_id, final_mp4, crf=20)
+            render_with_remotion(video_id, final_mp4, crf=20, visual_mode=chosen_visual)
             if final_mp4.stat().st_size > TELEGRAM_SAFE_BYTES:
                 print("Ukuran > 48 MB; merender ulang dengan CRF 26 agar muat Telegram...", flush=True)
-                render_with_remotion(video_id, final_mp4, crf=26)
+                render_with_remotion(video_id, final_mp4, crf=26, visual_mode=chosen_visual)
             rendered_count = len(scenes)
         else:
             # Fallback jalur Pillow lama per scene + concat FFmpeg
@@ -389,7 +390,7 @@ def main():
     parser.add_argument("--once", action="store_true", help="Ambil satu pekerjaan lalu berhenti")
     parser.add_argument("--source", choices=("telegram", "cli", "all"), default="telegram")
     parser.add_argument("--engine", choices=("auto", "remotion", "pillow"), default="auto")
-    parser.add_argument("--visual-mode", choices=("auto", "storybook", "rig"), default="auto")
+    parser.add_argument("--visual-mode", choices=("auto", "toon3d", "storybook", "rig"), default="auto")
     parser.add_argument("--skip-comfyui", action="store_true", help="Lewati render ComfyUI")
     parser.add_argument("--no-telegram", action="store_true", help="Jangan kirim video/notif ke Telegram")
     parser.add_argument("--interval", type=float, default=4.0, help="Jeda polling (detik)")

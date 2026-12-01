@@ -187,6 +187,7 @@ def export_remotion_bundle(
     reuse_existing_audio=False,
     include_bgm=True,
     include_sfx=True,
+    visual_mode="auto",
 ):
     """Ekspor bundle JSON + aset media (keyframe Opsi 1 / latar, audio + SFX + BGM) ke renderer/public/jobs/<video_id>/."""
     if not re.fullmatch(r"[A-Za-z0-9_-]+", video_id):
@@ -202,6 +203,11 @@ def export_remotion_bundle(
     script = video.get("script") or {}
     char_defs = {c["id"]: c for c in bible.get("characters", [])}
     char_names = {c["id"]: c.get("name", c["id"]) for c in bible.get("characters", [])}
+    # Profil dasar setiap tokoh dari Story Bible (dipakai agar identitas suara konsisten dari Scene 1..12!)
+    base_actor_specs_by_char = {
+        cid: infer_actor_spec(cid, cdef.get("name", cid), cdef.get("description", ""), "", "")
+        for cid, cdef in char_defs.items()
+    }
     state_defs = {st["id"]: st for st in script.get("character_states", [])}
     saved_assets = _discover_saved_assets(video_id, video)
     storybook_keyframes = discover_storybook_keyframes(video_id)
@@ -261,6 +267,7 @@ def export_remotion_bundle(
             lead_in=0.85,
             mood_hint=mood_hint,
             reuse_existing_audio=reuse_existing_audio,
+            base_actor_specs=base_actor_specs_by_char,
         )
         duration_frames = max(45, int(math.ceil(total_duration * FPS)))
         rms_raw = _audio_rms_per_frame(wav_path, duration_frames, FPS)
@@ -411,9 +418,9 @@ def export_remotion_bundle(
         if shot not in ("wide", "medium", "close_up", "detail"):
             shot = "medium"
 
-        # Kumpulkan keyframe shot Opsi 1 / Wan 2.2 (sinkron eksak ke timeline dialog & narasi!)
+        # Kumpulkan keyframe shot Opsi 1 / Wan 2.2 (lewati bila mode toon3d agar bundle ringan & cepat!)
         shots_out = []
-        raw_shots = storybook_keyframes.get(sc_num) or []
+        raw_shots = [] if visual_mode == "toon3d" else (storybook_keyframes.get(sc_num) or [])
         if raw_shots:
             # Hitung batas frame per shot: prioritaskan sinkronisasi eksak ke `line_indices` pada timeline audio!
             line_by_idx = {int(ln["index"]): ln for ln in timeline_lines if "index" in ln}
@@ -532,7 +539,10 @@ def export_remotion_bundle(
         except Exception as exc:
             print(f"Catatan BGM dilewati: {exc}", flush=True)
 
-    render_mode = "storybook" if any(sc.get("shots") for sc in scene_bundles) else "rig"
+    if visual_mode in ("toon3d", "storybook", "rig"):
+        render_mode = visual_mode
+    else:
+        render_mode = "storybook" if any(sc.get("shots") for sc in scene_bundles) else "toon3d"
 
     bundle = {
         "video_id": video_id,
@@ -573,6 +583,7 @@ def render_with_remotion(
     reuse_existing_audio=False,
     include_bgm=True,
     include_sfx=True,
+    visual_mode="toon3d",
 ):
     """Ekspor bundle lalu jalankan npx remotion render StoryVideo -> output_mp4."""
     if not remotion_available():
@@ -586,6 +597,7 @@ def render_with_remotion(
         reuse_existing_audio=reuse_existing_audio,
         include_bgm=include_bgm,
         include_sfx=include_sfx,
+        visual_mode=visual_mode,
     )
     out_path = Path(output_mp4).resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -601,7 +613,12 @@ def render_with_remotion(
         f"--crf={int(crf)}",
         "--overwrite",
     ]
-    print(f"Menjalankan Remotion render ({len(bundle['scenes'])} scene) -> {out_path}...", flush=True)
+    if bundle.get("render_mode") == "toon3d":
+        cmd.append("--gl=angle")
+    print(
+        f"Menjalankan Remotion render ({len(bundle['scenes'])} scene, mode={bundle.get('render_mode')}) -> {out_path}...",
+        flush=True,
+    )
     result = subprocess.run(
         cmd,
         cwd=str(RENDERER_DIR),
@@ -616,6 +633,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--id", required=True, help="ID pekerjaan (misal 2026-w47-03)")
     parser.add_argument("--scenes", type=int, help="Batasi jumlah scene (misal 3 untuk uji cepat)")
+    parser.add_argument(
+        "--visual-mode",
+        choices=("toon3d", "storybook", "rig", "auto"),
+        default="toon3d",
+        help="Gaya visual Remotion (default: toon3d gaya 3D Diorama Cel-Shaded)",
+    )
     parser.add_argument("--export-only", action="store_true", help="Hanya ekspor JSON & aset tanpa render MP4")
     parser.add_argument("--reuse-audio", action="store_true", help="Pakai ulang cache suara lokal tanpa menghubungi Edge TTS")
     parser.add_argument("--no-bgm", action="store_true", help="Nonaktifkan musik latar (BGM)")
@@ -632,6 +655,7 @@ def main():
                 reuse_existing_audio=args.reuse_audio,
                 include_bgm=not args.no_bgm,
                 include_sfx=not args.no_sfx,
+                visual_mode=args.visual_mode,
             )
             print(f"BUNDLE SIAP ({len(bundle['scenes'])} scene, mode={bundle.get('render_mode')}): {path}")
         else:
@@ -646,6 +670,7 @@ def main():
                 reuse_existing_audio=args.reuse_audio,
                 include_bgm=not args.no_bgm,
                 include_sfx=not args.no_sfx,
+                visual_mode=args.visual_mode,
             )
             print(f"REMOTION SELESAI ({len(bundle['scenes'])} scene, mode={bundle.get('render_mode')}): {out_mp4}")
     except (RuntimeError, ValueError, KeyError, OSError) as exc:

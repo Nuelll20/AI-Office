@@ -10,12 +10,15 @@ import { Audio } from "@remotion/media";
 import { TransitionSeries, linearTiming } from "@remotion/transitions";
 import { fade } from "@remotion/transitions/fade";
 import { StoryScene } from "./StoryScene";
+import { StorybookScene } from "./StorybookScene";
+import { Toon3DScene } from "./toon3d/Toon3DScene";
 import type { StoryBundleProps } from "./types";
 
 export const StoryVideo: React.FC<StoryBundleProps> = ({
   title,
   scenes,
   transition_frames,
+  render_mode,
   bgm_file,
 }) => {
   const frame = useCurrentFrame();
@@ -103,7 +106,13 @@ export const StoryVideo: React.FC<StoryBundleProps> = ({
                 name={`Scene ${scene.id}`}
                 durationInFrames={Math.max(30, scene.duration_frames)}
               >
-                <StoryScene scene={scene} storyTitle={title} />
+                {render_mode === "toon3d" ? (
+                  <Toon3DScene scene={scene} storyTitle={title} />
+                ) : render_mode === "storybook" && (scene.shots?.length ?? 0) > 0 ? (
+                  <StorybookScene scene={scene} storyTitle={title} />
+                ) : (
+                  <StoryScene scene={scene} storyTitle={title} />
+                )}
               </TransitionSeries.Sequence>
               {tf > 0 && index < scenes.length - 1 ? (
                 <TransitionSeries.Transition

@@ -288,7 +288,7 @@ class Opsi1StorybookTests(unittest.TestCase):
                     (json.dumps(brief, ensure_ascii=False), self.video_id),
                 )
 
-        def fake_remotion(video_id, out_mp4, *, scenes_limit=None, crf=20, timeout=1800, reuse_existing_audio=False, include_bgm=True, include_sfx=True):
+        def fake_remotion(video_id, out_mp4, *, scenes_limit=None, crf=20, timeout=1800, reuse_existing_audio=False, include_bgm=True, include_sfx=True, visual_mode="toon3d"):
             Path(out_mp4).parent.mkdir(parents=True, exist_ok=True)
             Path(out_mp4).write_bytes(b"storybook-mp4-bytes")
             return Path(out_mp4), {"scenes": [{}, {}]}
@@ -477,6 +477,145 @@ class Opsi1StorybookTests(unittest.TestCase):
         self.assertTrue(out_shots[0]["video_file"].endswith(".mp4"))
         # Transisi shot harus terkunci di midpoint 4.1s (~frame 123), bukan 50% (frame 90)!
         self.assertAlmostEqual(out_shots[1]["start_frame"], 123, delta=3)
+
+    def test_toon3d_default_mode_skips_comfyui_and_exports_toon3d_bundle(self):
+        voice_wav = _make_wav(self.root / "v_toon.wav", seconds=3.0)
+        with (
+            patch.object(sound_design, "ASSETS_BGM_DIR", self.root / "no_bgm"),
+            patch.object(sound_design, "ASSETS_SFX_DIR", self.root / "no_sfx"),
+            patch.object(remotion_bridge, "_discover_saved_assets", return_value={}),
+            patch.object(remotion_bridge, "_prepare_audio_timeline", return_value=(voice_wav, 3.0, [], [])),
+            patch.object(remotion_bridge, "_audio_rms_per_frame", return_value=[0.0] * 90),
+        ):
+            _, bundle = remotion_bridge.export_remotion_bundle(self.video_id, visual_mode="toon3d")
+        self.assertEqual(bundle["render_mode"], "toon3d")
+
+        def fake_remotion(video_id, out_mp4, *, scenes_limit=None, crf=20, timeout=1800, visual_mode="toon3d"):
+            self.assertEqual(visual_mode, "toon3d")
+            Path(out_mp4).parent.mkdir(parents=True, exist_ok=True)
+            Path(out_mp4).write_bytes(b"toon3d-mp4")
+            return Path(out_mp4), {"scenes": [{}, {}]}
+
+        fake_qc = {
+            "has_video": True, "has_audio": True,
+            "width": 1080, "height": 1920, "duration_sec": 12.0, "size_bytes": 120000,
+        }
+        with (
+            patch.object(render_worker, "ensure_storybook_keyframes") as m_kf,
+            patch.object(render_worker, "ensure_locations") as m_loc,
+            patch.object(render_worker, "render_with_remotion", side_effect=fake_remotion) as m_rem,
+            patch.object(render_worker, "probe_video", return_value=fake_qc),
+        ):
+            report = render_worker.process_next(
+                source="telegram",
+                use_comfyui=True,
+                send_to_telegram=False,
+                engine="remotion",
+                visual_mode="auto",
+            )
+        self.assertEqual(report["visual_mode"], "toon3d")
+        m_kf.assert_not_called()
+        m_loc.assert_not_called()
+        m_rem.assert_called_once()
+
+    def test_gemini_tts_voice_assignment_and_wav_synthesis(self):
+        import base64
+        from office import gemini_tts
+
+        specs = {
+            "raka": {"species": "humanoid", "age": "child", "is_female": False},
+            "ibu": {"species": "humanoid", "age": "adult", "is_female": True},
+            "pak": {"species": "humanoid", "age": "adult", "is_female": False},
+        }
+        self.assertEqual(gemini_tts.voice_for_speaker(None, specs), "Enzo")
+        self.assertEqual(gemini_tts.voice_for_speaker("raka", specs), "Puck")
+        # Pastikan tokoh yang tumbuh dewasa di scene akhir tetap konsisten memakai suara dasarnya!
+        adult_raka = {"raka": {"species": "humanoid", "age": "adult", "is_female": False}}
+        self.assertEqual(gemini_tts.voice_for_speaker("raka", adult_raka, base_actor_specs=specs), "Puck")
+        self.assertEqual(gemini_tts.voice_for_speaker("ibu", specs), "Sulafat")
+        self.assertEqual(gemini_tts.voice_for_speaker("pak", specs), "Orus")
+        self.assertIn("Indonesian", gemini_tts.style_for_emotion("sad", is_narrator=False, spec=specs["ibu"]))
+
+        # Simulasikan respons REST Interactions API dengan PCM mentah -> harus dikonversi jadi WAV valid
+        fake_pcm = b"\x00\x00" * 2400
+        fake_resp = json.dumps({
+            "steps": [{
+                "type": "model_output",
+                "content": [{
+                    "type": "audio",
+                    "mime_type": "audio/L16;rate=24000",
+                    "data": base64.b64encode(fake_pcm).decode("ascii"),
+                }],
+            }],
+        }).encode("utf-8")
+
+        class _FakeHTTPResp:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self):
+                return fake_resp
+
+        out_wav = self.root / "gemini_test.wav"
+        with (
+            patch.object(gemini_tts, "STATE_PATH", self.root / "tts_state.json"),
+            patch.object(gemini_tts.request, "urlopen", return_value=_FakeHTTPResp()),
+            patch.dict("sys.modules", {"google": None, "google.genai": None}),
+        ):
+            gemini_tts.synthesize_wav(
+                "Halo dunia",
+                out_wav,
+                voice="Enzo",
+                api_key="test-key-only",
+                min_interval_sec=0,
+            )
+        self.assertTrue(out_wav.exists())
+        data = out_wav.read_bytes()
+        self.assertTrue(data.startswith(b"RIFF"))
+        self.assertIn(b"WAVE", data[:16])
+
+        # Uji Orchestrator Failover otomatis: model 1 kena HTTP 429 -> langsung pindah ke model 2 & tandai cooldown!
+        called_models = []
+
+        def fake_call(model_name, key, input_payload, gen_config, timeout=90):
+            called_models.append(model_name)
+            if model_name == "gemini-3.8-flash-tts":
+                raise RuntimeError("Gemini TTS HTTP 429: RESOURCE_EXHAUSTED PerDay quota exceeded")
+            return fake_pcm, "audio/L16;rate=24000"
+
+        state_file = self.root / "orch_state.json"
+        out_wav_2 = self.root / "gemini_failover_1.wav"
+        out_wav_3 = self.root / "gemini_failover_2.wav"
+        with (
+            patch.object(gemini_tts, "STATE_PATH", state_file),
+            patch.object(gemini_tts, "_call_single_model", side_effect=fake_call),
+        ):
+            _, meta1 = gemini_tts.synthesize_wav(
+                "Kalimat satu",
+                out_wav_2,
+                voice="Puck",
+                api_key="test-key-only",
+                models=["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"],
+                min_interval_sec=0,
+                return_meta=True,
+            )
+            self.assertEqual(meta1["model"], "gemini-3.8-flash-lite-tts")
+            self.assertEqual(called_models, ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"])
+
+            # Panggilan berikutnya harus langsung melewati model 1 yg sedang cooldown!
+            called_models.clear()
+            _, meta2 = gemini_tts.synthesize_wav(
+                "Kalimat dua",
+                out_wav_3,
+                voice="Puck",
+                api_key="test-key-only",
+                models=["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"],
+                min_interval_sec=0,
+                return_meta=True,
+            )
+            self.assertEqual(meta2["model"], "gemini-3.8-flash-lite-tts")
+            self.assertEqual(called_models, ["gemini-3.8-flash-lite-tts"])
 
 
 if __name__ == "__main__":
