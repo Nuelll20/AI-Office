@@ -45,6 +45,13 @@ CHORD_PROGRESSIONS = {
         ([196.00, 246.94, 293.66, 392.00], [293.66, 392.00, 493.88, 587.33, 493.88, 392.00]),
         ([110.00, 164.81, 220.00, 261.63], [220.00, 261.63, 329.63, 440.00, 392.00, 329.63]),
     ],
+    "tech": [
+        # Em9 -> Cmaj7 -> Gmaj7 -> Dadd9 (modern lo-fi tech / computer science explainer!)
+        ([164.81, 196.00, 246.94, 293.66, 369.99], [329.63, 392.00, 493.88, 587.33, 493.88, 392.00]),
+        ([130.81, 196.00, 246.94, 329.63], [261.63, 329.63, 392.00, 493.88, 392.00, 329.63]),
+        ([196.00, 246.94, 293.66, 369.99], [293.66, 369.99, 493.88, 587.33, 493.88, 369.99]),
+        ([146.83, 220.00, 293.66, 329.63], [293.66, 369.99, 440.00, 587.33, 440.00, 369.99]),
+    ],
 }
 
 
@@ -67,7 +74,14 @@ def infer_story_bgm_mood(bible):
         str((bible or {}).get("genre") or ""),
         str((bible or {}).get("tone") or ""),
         str((bible or {}).get("premise") or ""),
+        str((bible or {}).get("title") or ""),
     ]).lower()
+    if any(k in text for k in (
+        "informatika", "computer science", "coding", "server", "jaringan", "https",
+        "http", "algoritma", "ram", "ssd", "cpu", "git", "ddos", "enkripsi", "hash",
+        "teknologi", "programmer", "database", "firewall",
+    )):
+        return "tech"
     if any(k in text for k in ("petualangan", "fantasi", "ceria", "komedi", "laut", "ajaib")):
         return "adventure"
     if any(k in text for k in ("duka", "tragedi", "pilu", "melankolis", "sendu")):
@@ -86,6 +100,10 @@ def detect_scene_sfx(scene, bible=None):
     ]).lower()
     premise = str((bible or {}).get("premise") or "").lower()
 
+    if re.search(r"\b(server|data center|ddos|network|jaringan|https|firewall|enkripsi|hash)\b", combined):
+        return "server_hum"
+    if re.search(r"\b(coding|ngoding|keyboard|monitor|terminal|kode|laptop|program)\b", combined):
+        return "keyboard_typing"
     if re.search(r"\b(laut|terumbu|ikan|bawah air|samudra|karang)\b", f"{combined} {premise}"):
         return "bubbles"
     if re.search(r"\b(hujan|gerimis|rintik|badai)\b", combined):
@@ -286,6 +304,32 @@ def ensure_sfx_wav(kind, duration_sec, output_wav):
         af = (
             f"bandpass=f=1900:w=800,tremolo=f=3.2:d=0.75,volume=0.032,"
             f"afade=t=in:st=0:d=0.4,afade=t=out:st={fade_out_start:.3f}:d=0.7"
+        )
+        _run_ffmpeg([
+            "ffmpeg", "-y",
+            "-f", "lavfi", "-i", f"anoisesrc=color=pink:r=48000:d={dur:.3f}",
+            "-af", af,
+            "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le",
+            str(tmp_out),
+        ])
+    elif kind == "server_hum":
+        # Dengung data center modern sangat halus & bersih
+        af = (
+            f"bandpass=f=240:w=180,tremolo=f=1.2:d=0.25,volume=0.026,"
+            f"afade=t=in:st=0:d=0.4,afade=t=out:st={fade_out_start:.3f}:d=0.7"
+        )
+        _run_ffmpeg([
+            "ffmpeg", "-y",
+            "-f", "lavfi", "-i", f"anoisesrc=color=brown:r=48000:d={dur:.3f}",
+            "-af", af,
+            "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le",
+            str(tmp_out),
+        ])
+    elif kind == "keyboard_typing":
+        # Ritme ketikan halus di lab coding
+        af = (
+            f"bandpass=f=2400:w=900,tremolo=f=4.8:d=0.82,volume=0.024,"
+            f"afade=t=in:st=0:d=0.3,afade=t=out:st={fade_out_start:.3f}:d=0.6"
         )
         _run_ffmpeg([
             "ffmpeg", "-y",

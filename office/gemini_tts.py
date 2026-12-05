@@ -158,9 +158,16 @@ def voice_for_speaker(speaker, actor_specs, base_actor_specs=None):
     if not speaker:
         return env("GEMINI_TTS_VOICE_NARRATOR", "Enzo") or "Enzo"
 
+    sp_low = str(speaker).lower()
     spec = (base_actor_specs or {}).get(speaker) or (actor_specs or {}).get(speaker) or {}
     if spec.get("species") == "fish":
         return env("GEMINI_TTS_VOICE_CHILD_BOY", "Puck") or "Puck"
+
+    # Peran khusus studio Informatika / CS (Junior vs Senior/Mentor vs Bot)
+    if any(k in sp_low for k in ("junior", "bimo", "mahasiswa", "pemula")):
+        return env("GEMINI_TTS_VOICE_JUNIOR", "Puck") or "Puck"
+    if any(k in sp_low for k in ("bot", "ai", "assistant")):
+        return env("GEMINI_TTS_VOICE_BOT", "Zephyr") or "Zephyr"
 
     age = spec.get("age", "adult")
     is_female = bool(spec.get("is_female", False))

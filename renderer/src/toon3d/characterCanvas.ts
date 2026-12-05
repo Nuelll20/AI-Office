@@ -45,6 +45,7 @@ export type CharacterAnimState = {
   readonly hasBackpack: boolean;
   readonly gestureStrength: number; // 0..1 saat bicara/menunjuk
   readonly holdProp?: "pencil" | "letter" | "backpack_front" | "book" | null;
+  readonly reactionBadge?: "idea" | "question" | "alert" | null;
 };
 
 export function inferEmotionFromText(expr: string, lineEmotion?: string): CharacterAnimState["emotion"] {
@@ -724,8 +725,55 @@ export function drawDmationCharacter(
     ctx.stroke();
   }
 
-  // Tetes keringat (worried) atau kilau air mata haru (proud/sad)
-  if (state.emotion === "worried") {
+  // Tetes keringat (worried), kilau air mata haru (proud), atau ikon reaksi CS (?, !, bohlam ide)
+  if (state.reactionBadge === "idea") {
+    // Bohlam ide kuning menyala di kanan-atas kepala!
+    ctx.save();
+    ctx.translate(headR * 0.88, -headR * 0.72);
+    ctx.fillStyle = "#fde047";
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(0, 0, 22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#94a3b8";
+    ctx.fillRect(-10, 18, 20, 12);
+    ctx.strokeRect(-10, 18, 20, 12);
+    ctx.strokeStyle = "#fde047";
+    ctx.lineWidth = 5;
+    for (const [rx, ry] of [[-28, -14], [0, -34], [28, -14]]) {
+      ctx.beginPath();
+      ctx.moveTo(rx * 0.82, ry * 0.82);
+      ctx.lineTo(rx * 1.15, ry * 1.15);
+      ctx.stroke();
+    }
+    ctx.restore();
+  } else if (state.reactionBadge === "question") {
+    ctx.save();
+    ctx.translate(headR * 0.86, -headR * 0.62);
+    ctx.fillStyle = "#38bdf8";
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 8;
+    ctx.font = "900 58px Arial Black, Segoe UI, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.strokeText("?", 0, 0);
+    ctx.fillText("?", 0, 0);
+    ctx.restore();
+  } else if (state.reactionBadge === "alert") {
+    ctx.save();
+    ctx.translate(headR * 0.86, -headR * 0.62);
+    ctx.fillStyle = "#ef4444";
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 8;
+    ctx.font = "900 58px Arial Black, Segoe UI, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.strokeText("!", 0, 0);
+    ctx.fillText("!", 0, 0);
+    ctx.restore();
+  } else if (state.emotion === "worried") {
     ctx.fillStyle = "#8fd4ff";
     ctx.strokeStyle = OUTLINE;
     ctx.lineWidth = 5;
@@ -735,11 +783,11 @@ export function drawDmationCharacter(
     ctx.quadraticCurveTo(headR * 0.52, -18, headR * 0.68, -44);
     ctx.fill();
     ctx.stroke();
-  } else if (state.emotion === "proud") {
-    ctx.fillStyle = "#a8e4ff";
+  } else if (state.emotion === "proud" && !spec.glasses_style) {
+    // Kilau bintang hangat kecil di pelipis (tidak pernah tampak seperti air mata di bawah kacamata)
+    ctx.fillStyle = "#fde047";
     ctx.beginPath();
-    ctx.arc(eyeOffsetX - eyeGap - 14, eyeY + 18, 6, 0, Math.PI * 2);
-    ctx.arc(eyeOffsetX + eyeGap + 14, eyeY + 18, 6, 0, Math.PI * 2);
+    ctx.arc(headR * 0.72, -headR * 0.38, 7, 0, Math.PI * 2);
     ctx.fill();
   }
 

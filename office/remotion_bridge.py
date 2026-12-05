@@ -494,6 +494,7 @@ def export_remotion_bundle(
         scene_bundles.append({
             "id": sc_num,
             "beat_id": str(sc.get("beat_id") or f"beat_{sc_num}"),
+            "location_id": str(sc.get("location") or ""),
             "time_label": str(sc.get("time_label") or ""),
             "action": action_text,
             "shot": shot,

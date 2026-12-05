@@ -7,8 +7,15 @@
  */
 import * as THREE from "three";
 import type { SceneBundle } from "../types";
+import {
+  buildCSWorld,
+  inferCSWorldKind,
+  type BuiltCSWorld,
+  type CSWorldKind,
+} from "./csWorlds";
 
 export type WorldKind =
+  | CSWorldKind
   | "house_interior"
   | "village_yard"
   | "village_lane"
@@ -22,6 +29,7 @@ export type BuiltWorld = {
   readonly lampLight: THREE.PointLight | null;
   readonly lampFlame: THREE.Mesh | null;
   readonly writingPencil: THREE.Object3D | null;
+  readonly csWorld: BuiltCSWorld | null;
   readonly sunLight: THREE.DirectionalLight;
   readonly animatedMeshes: Array<{
     mesh: THREE.Object3D;
@@ -33,6 +41,10 @@ export type BuiltWorld = {
 };
 
 export function inferWorldKind(scene: SceneBundle): WorldKind {
+  const csKind = inferCSWorldKind(scene);
+  if (csKind) {
+    return csKind;
+  }
   const combined = `${scene.action} ${scene.beat_id} ${scene.time_label} ${scene.background_file ?? ""}`.toLowerCase();
   if (/\b(toko|warung|etalase|usaha|jualan|bingkai)\b/.test(combined) || (scene.background_file ?? "").toLowerCase().includes("toko")) {
     return "shop";
@@ -329,6 +341,26 @@ export function buildDioramaWorld(
   sceneBundle: SceneBundle,
 ): BuiltWorld {
   const kind = inferWorldKind(sceneBundle);
+  if (
+    kind === "case_opening" ||
+    kind === "coding_lab" ||
+    kind === "server_room" ||
+    kind === "network_highway" ||
+    kind === "memory_vault" ||
+    kind === "algorithm_arena"
+  ) {
+    const csWorld = buildCSWorld(threeScene, sceneBundle, kind);
+    return {
+      kind,
+      lampLight: csWorld.accentLight,
+      lampFlame: null,
+      writingPencil: null,
+      csWorld,
+      sunLight: csWorld.sunLight,
+      animatedMeshes: [],
+      disposables: csWorld.disposables,
+    };
+  }
   const lighting = sceneBundle.lighting_mode;
   const disposables: Array<{ dispose: () => void }> = [];
   const animatedMeshes: BuiltWorld["animatedMeshes"] = [];
@@ -920,6 +952,7 @@ export function buildDioramaWorld(
     lampLight,
     lampFlame,
     writingPencil,
+    csWorld: null,
     sunLight,
     animatedMeshes,
     disposables,

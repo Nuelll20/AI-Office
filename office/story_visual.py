@@ -36,9 +36,11 @@ STYLE = {
     },
 }
 
-SYSTEM = """Kamu Bayu, sutradara visual animasi cerita.
+SYSTEM = """Kamu Bayu, sutradara visual animasi 3D edukasi Informatika / Computer Science (gaya D'Mation 3D Diorama).
 Baca brief, pedoman, naskah, dan daftar aset yang disediakan.
-Rencanakan visual sesuai cerita; jangan mengganti narasi atau dialog.
+Rencanakan komposisi 2 tokoh dan pencahayaan 3D tech yang bersih & ekspresif (Scene 1 `case_opening`
+menonjolkan ketegangan/kasus nyata dengan ekspresi panik/kaget, lalu transisi ke visualisasi
+pengetahuan & solusi yang terang, jelas, dan memuaskan); jangan mengganti dialog.
 
 Kontrak JSON persis:
 {

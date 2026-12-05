@@ -310,6 +310,32 @@ def infer_actor_spec(character_id, name, base_desc="", state_desc="", state_id="
         socks = False
         if _contains_any(full_text, ("rompi", "toko", "usaha", "vest")):
             outfit_layer = "vest"
+    elif _contains_any(full_text, ("hoodie", "sweater", "jaket", "kaos", "engineer", "developer", "programmer", "mahasiswa")):
+        outfit_style = "home"
+        if _contains_any(full_text, ("biru", "blue", "cyan", "navy")):
+            shirt_color = (52, 124, 232)
+            pants_color = (48, 56, 74)
+        elif _contains_any(full_text, ("hijau", "green", "teal", "toska")):
+            shirt_color = (34, 156, 126)
+            pants_color = (46, 56, 68)
+        elif _contains_any(full_text, ("ungu", "violet", "purple")):
+            shirt_color = (128, 92, 224)
+            pants_color = (52, 54, 72)
+        elif _contains_any(full_text, ("merah", "red", "marun", "oranye", "orange")):
+            shirt_color = (218, 88, 72)
+            pants_color = (54, 58, 72)
+        elif _contains_any(full_text, ("kuning", "yellow", "emas", "amber")):
+            shirt_color = (232, 174, 48)
+            pants_color = (54, 60, 74)
+        elif _contains_any(full_text, ("abu", "hitam", "gelap", "dark", "slate")):
+            shirt_color = (82, 102, 146) if is_female else (68, 78, 98)
+            pants_color = (42, 48, 62)
+        else:
+            shirt_color = (122, 94, 214) if is_female else (56, 130, 236)
+            pants_color = (52, 58, 74)
+        shorts = False
+        shoe_color = (44, 48, 60)
+        socks = False
     else:
         outfit_style = "home"
         if is_female:

@@ -16,6 +16,7 @@ import {
   drawDmationCharacter,
   inferEmotionFromText,
 } from "./characterCanvas";
+import { animateCSWorld, inferCSWorldKind } from "./csWorlds";
 import { buildDioramaWorld, type BuiltWorld } from "./dioramaWorlds";
 
 const RENDER_W = 1080;
@@ -30,7 +31,7 @@ type PopChunk = {
 };
 
 const EMPHASIS_RE =
-  /(janji|sukses|ibu|raka|maaf|ransel|tas|jahitan|ejekan|sekolah|olimpiade|beasiswa|juara|bangga|lulus|berhasil|harapan|mimpi|kuat|nyaman|belajar|pantang|surut|terima kasih|bahagia|toko)/i;
+  /(http|https|tls|ssl|dns|ip|ram|ssd|cpu|api|server|client|paket|packet|hash|enkripsi|dekripsi|gembok|firewall|ddos|algoritma|array|binary|git|branch|merge|commit|bug|error|404|cache|database|sql|token|bit|byte|hacker|peretas|sadap|aman|rahasia|kunci|komputer|kode|janji|sukses|ibu|raka|beasiswa|juara|bangga|belajar)/i;
 
 /** Pecah setiap baris dialog/narasi menjadi potongan 1..2 kata sinkron audio ala D'Mation Studio. */
 function buildPopChunks(lines: readonly LineTiming[]): PopChunk[] {
@@ -331,7 +332,7 @@ export const Toon3DScene: React.FC<{
         by = 0;
         bz = -3.2;
       } else if (actorCount >= 2) {
-        const spread = 1.32;
+        const spread = world.csWorld ? 1.24 : 1.32;
         const normX = (idx / Math.max(1, actorCount - 1)) * 2 - 1;
         bx = normX * (spread * 0.5);
         bz = idx % 2 === 0 ? 0.12 : -0.12;
@@ -407,6 +408,11 @@ export const Toon3DScene: React.FC<{
       }
     }
 
+    // Animasi dunia 3D Informatika (paket data melesat, LED server, sorting bars, gembok HTTPS)
+    if (eng.world.csWorld) {
+      animateCSWorld(eng.world.csWorld, t, progress);
+    }
+
     // Animasi pensil 3D menggambar langsung DI ATAS halaman buku sketsa!
     if (eng.world.writingPencil) {
       eng.world.writingPencil.position.x = 0.04 + Math.sin(t * 7.5) * 0.16;
@@ -479,6 +485,19 @@ export const Toon3DScene: React.FC<{
         isSpeakerTurn ? activeLine?.emotion : undefined,
       );
 
+      // Deteksi ikon reaksi ekspresif (?, !, bohlam ide) untuk dialog CS / edukasi!
+      const lineTxtLow = (activeLine?.text || "").toLowerCase();
+      let reactionBadge: "idea" | "question" | "alert" | null = null;
+      if (eng.world.csWorld && isSpeakerTurn) {
+        if (/(oh+|paham|ternyata|keren|berarti|pantas|mantap|oke paham)/.test(lineTxtLow)) {
+          reactionBadge = "idea";
+        } else if (lineTxtLow.includes("?") || /(kenapa|gimana|bagaimana|kok|apa bedanya|maksudnya)/.test(lineTxtLow)) {
+          reactionBadge = "question";
+        } else if (/(error|bahaya|hack|sadap|crash|ddos|bocor|404|gawat|waduh)/.test(lineTxtLow)) {
+          reactionBadge = "alert";
+        }
+      }
+
       drawDmationCharacter(rt.ctx, act.spec, {
         timeSec: t,
         isSpeaking,
@@ -492,6 +511,7 @@ export const Toon3DScene: React.FC<{
         hasBackpack: Boolean(act.has_backpack) || /(ransel|tas)/.test(scene.action.toLowerCase()),
         gestureStrength: isSpeakerTurn ? 1.0 : 0.0,
         holdProp,
+        reactionBadge,
       });
       rt.texture.needsUpdate = true;
     });
@@ -549,24 +569,32 @@ export const Toon3DScene: React.FC<{
         camLook.set(p.x, 1.82, p.z);
       }
     } else if (eng.actors.length >= 2) {
-      // Adegan dialog 2 tokoh: kamera selalu menjaga KEDUA tokoh di dunia 3D,
-      // lalu memfokuskan bingkai tepat ke pembicara aktif tanpa menghilangkan lawan bicaranya!
+      // Adegan dialog 2 tokoh: kamera selalu menjaga KEDUA tokoh + diagram 3D CS di belakang!
+      const isCS = Boolean(eng.world.csWorld);
       const midX = (eng.actors[0].mesh.position.x + eng.actors[1].mesh.position.x) * 0.5;
-      const widePos = new THREE.Vector3(midX + Math.sin(progress * Math.PI) * 0.45, 2.15, 5.15);
-      const wideLook = new THREE.Vector3(midX, 1.55, 0);
+      const widePos = new THREE.Vector3(
+        midX + Math.sin(progress * Math.PI) * (isCS ? 0.18 : 0.35),
+        isCS ? 2.25 : 2.15,
+        isCS ? 6.25 : 5.15,
+      );
+      const wideLook = new THREE.Vector3(midX, isCS ? 2.12 : 1.55, isCS ? -0.6 : 0);
 
       if (activeSpeakerIdx >= 0 && focusActor) {
         const sp = focusActor.mesh.position;
         const other = eng.actors.find((a) => a.actorIndex !== focusActor.actorIndex);
-        // Geser kamera sedikit mengarah ke pembicara sambil menjaga lawan bicara TETAP terlihat di bingkai!
-        const sideShift = other ? Math.sign(other.mesh.position.x - sp.x) * 0.48 : 0;
-        const tightPos = new THREE.Vector3(sp.x * 0.62 + midX * 0.38 + sideShift * 0.6, 1.98, 4.35);
+        // Geser kamera sedikit mengarah ke pembicara sambil menjaga KEDUA tokoh & diagram 3D CS 100% utuh di layar 9:16!
+        const sideShift = other ? Math.sign(other.mesh.position.x - sp.x) * (isCS ? 0.22 : 0.42) : 0;
+        const tightPos = new THREE.Vector3(
+          isCS ? sp.x * 0.22 + midX * 0.78 + sideShift * 0.35 : sp.x * 0.52 + midX * 0.48 + sideShift * 0.5,
+          isCS ? 2.18 : 1.98,
+          isCS ? 5.75 : 4.35,
+        );
         const focusSpec = scene.actors[focusActor.actorIndex].spec;
         const focusHeadY = focusSpec.species === "humanoid" && focusSpec.age === "child" ? 1.56 : 1.76;
         const tightLook = new THREE.Vector3(
-          sp.x * 0.52 + midX * 0.48,
-          sp.y + focusHeadY,
-          sp.z,
+          isCS ? sp.x * 0.18 + midX * 0.82 : sp.x * 0.45 + midX * 0.55,
+          isCS ? 2.08 : sp.y + focusHeadY,
+          isCS ? -0.55 : sp.z,
         );
         // Transisi halus selama 0.45 dtk dari awal kalimat pembicara aktif
         const lineAge = activeLine ? Math.max(0, t - activeLine.start) : 1;
@@ -600,16 +628,26 @@ export const Toon3DScene: React.FC<{
     eng.renderer.render(eng.threeScene, eng.camera);
   }, [frame, fps, scene]);
 
-  // Kartu judul pembuka halus di Scene 1 (2.8 detik awal)
+  // Kartu judul pembuka halus di Scene 1 (3.2 detik awal) + Pill Tahap Alur CS (Kasus -> Pengetahuan -> Solusi!)
   const showOpeningTitle = scene.id === 1 && Boolean(storyTitle);
   const titleOpacity = showOpeningTitle
     ? interpolate(
         frame,
-        [Math.round(fps * 0.15), Math.round(fps * 0.55), Math.round(fps * 2.3), Math.round(fps * 2.85)],
+        [Math.round(fps * 0.1), Math.round(fps * 0.45), Math.round(fps * 2.65), Math.round(fps * 3.2)],
         [0, 1, 1, 0],
         { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
       )
     : 0;
+
+  const isCSScene = Boolean(inferCSWorldKind(scene));
+  const stageLabel = (scene.time_label || "").trim();
+  const stageLow = stageLabel.toLowerCase();
+  const stageColors =
+    /(kasus|insiden|masalah|penyebab|error|bahaya)/.test(stageLow)
+      ? { bg: "rgba(185, 28, 28, 0.92)", border: "#fca5a5", dot: "#fef08a" }
+      : /(solusi|jawaban|aman|takeaway|praktis)/.test(stageLow)
+        ? { bg: "rgba(21, 128, 61, 0.92)", border: "#86efac", dot: "#fde047" }
+        : { bg: "rgba(30, 58, 138, 0.92)", border: "#7dd3fc", dot: "#38bdf8" };
 
   return (
     <AbsoluteFill style={{ backgroundColor: "#14100d", overflow: "hidden" }}>
@@ -639,13 +677,57 @@ export const Toon3DScene: React.FC<{
         }}
       />
 
+      {isCSScene && stageLabel ? (
+        <div
+          style={{
+            position: "absolute",
+            top: 56,
+            left: 48,
+            right: 48,
+            display: "flex",
+            justifyContent: "center",
+            pointerEvents: "none",
+          }}
+        >
+          <div
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 12,
+              backgroundColor: stageColors.bg,
+              border: `3px solid ${stageColors.border}`,
+              borderRadius: 999,
+              padding: "8px 26px",
+              color: "#ffffff",
+              fontSize: 28,
+              fontWeight: 900,
+              letterSpacing: 1.2,
+              textTransform: "uppercase",
+              fontFamily: "Arial Black, Segoe UI, sans-serif",
+              boxShadow: "0 8px 24px rgba(0,0,0,0.45)",
+            }}
+          >
+            <span
+              style={{
+                width: 14,
+                height: 14,
+                borderRadius: 999,
+                backgroundColor: stageColors.dot,
+                display: "inline-block",
+              }}
+            />
+            {stageLabel}
+          </div>
+        </div>
+      ) : null}
+
       {showOpeningTitle && titleOpacity > 0.01 ? (
         <div
           style={{
             position: "absolute",
-            top: 118,
-            left: 64,
-            right: 64,
+            top: isCSScene && stageLabel ? 132 : 118,
+            left: 56,
+            right: 56,
             display: "flex",
             justifyContent: "center",
             opacity: titleOpacity,
@@ -654,16 +736,16 @@ export const Toon3DScene: React.FC<{
         >
           <div
             style={{
-              backgroundColor: "rgba(24, 18, 30, 0.82)",
-              border: "3px solid #ffd633",
+              backgroundColor: "rgba(20, 14, 28, 0.88)",
+              border: isCSScene ? "3px solid #f87171" : "3px solid #ffd633",
               borderRadius: 20,
-              padding: "14px 32px",
+              padding: "14px 30px",
               color: "#fff7df",
-              fontSize: 40,
+              fontSize: 38,
               fontWeight: 900,
               textAlign: "center",
               fontFamily: "Arial Black, Segoe UI, sans-serif",
-              boxShadow: "0 10px 28px rgba(0,0,0,0.45)",
+              boxShadow: "0 10px 28px rgba(0,0,0,0.5)",
             }}
           >
             {storyTitle}

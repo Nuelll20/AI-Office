@@ -120,6 +120,7 @@ export type AtmosphereKind =
 export type SceneBundle = {
   readonly id: number;
   readonly beat_id: string;
+  readonly location_id?: string;
   readonly time_label: string;
   readonly action: string;
   readonly shot: "wide" | "medium" | "close_up" | "detail";

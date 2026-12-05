@@ -617,6 +617,31 @@ class Opsi1StorybookTests(unittest.TestCase):
             self.assertEqual(meta2["model"], "gemini-3.8-flash-lite-tts")
             self.assertEqual(called_models, ["gemini-3.8-flash-lite-tts"])
 
+    def test_cs_niche_tech_audio_voices_and_demo_episode(self):
+        from office import cs_demo, gemini_tts
+
+        cs_bible = {"title": "Cara Kerja HTTPS", "genre": "edukasi informatika", "tone": "santai", "premise": "Enkripsi TLS di jaringan internet"}
+        self.assertEqual(sound_design.infer_story_bgm_mood(cs_bible), "tech")
+        self.assertEqual(
+            sound_design.detect_scene_sfx({"action": "Paket data melewati server dan firewall"}, cs_bible),
+            "server_hum",
+        )
+        self.assertEqual(
+            sound_design.detect_scene_sfx({"action": "Bimo sedang ngoding di depan monitor laptop"}, cs_bible),
+            "keyboard_typing",
+        )
+        cs_specs = {
+            "junior_bimo": {"species": "humanoid", "age": "adult", "is_female": False},
+            "senior_nadia": {"species": "humanoid", "age": "adult", "is_female": True},
+        }
+        self.assertEqual(gemini_tts.voice_for_speaker("junior_bimo", cs_specs), "Puck")
+        self.assertEqual(gemini_tts.voice_for_speaker("senior_nadia", cs_specs), "Sulafat")
+
+        vid = cs_demo.seed_cs_https_episode("cs-test-01")
+        row = db.get_video(vid)
+        self.assertIsNotNone(row)
+        self.assertEqual(len(row["scenes"]["scenes"]), 6)
+
 
 if __name__ == "__main__":
     unittest.main()
