@@ -1,7 +1,22 @@
-# Hanya dibutuhkan untuk mode asli (LLM). Mode mock jalan tanpa install apa pun.
-anthropic>=0.40.0
+# ==============================================================================
+# AI-Office Dependencies (100% Gratis & Ramah 6GB VRAM)
+# ==============================================================================
 
-# Pembuatan narasi suara melalui layanan daring
+# --- Core / Fallback ---
 edge-tts==7.3.1
+Pillow>=10.0.0
 
-Pillow==13.0.0
+# --- Voiceover Lokal Gratis (F5-TTS Indo Finetune V2, ~2.5-3.5 GB VRAM) ---
+# Catatan: Di mesin GPU NVIDIA 6GB VRAM, install PyTorch CUDA terlebih dahulu:
+#   pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu121
+# Lalu install paket berikut:
+#   pip install f5-tts huggingface_hub soundfile
+f5-tts>=0.6.0; python_version >= "3.10"
+huggingface_hub>=0.24.0
+soundfile>=0.12.1
+
+# --- Word-Level Timestamps (faster-whisper small int8, CPU atau ~1.5 GB VRAM) ---
+faster-whisper>=1.0.3
+
+# --- Opsional (Legacy Claude SDK bila masih dipakai) ---
+anthropic>=0.40.0

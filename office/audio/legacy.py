@@ -10,8 +10,8 @@ import sys
 from importlib.metadata import version
 from pathlib import Path
 
-from . import db, events
-from .config import OUTPUT_DIR, ROOT, env
+from .. import db, events
+from ..config import OUTPUT_DIR, ROOT, env
 
 
 def write_json(path, data):
