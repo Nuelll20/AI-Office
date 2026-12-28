@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "license_requirement": "CC0 / Public Domain (Kenney.nl, Quaternius, Poly Pizza)",
+  "prefabs": {
+    "prefab_tree_cluster": {
+      "file": "assets/models_3d/tree_cluster.glb",
+      "fallback_primitive": "tree_cluster",
+      "default_scale": [1, 1, 1]
+    },
+    "prefab_chibi": {
+      "file": "assets/models_3d/chibi_person.glb",
+      "fallback_primitive": "chibi_person",
+      "default_scale": [1, 1, 1]
+    },
+    "prefab_furniture": {
+      "file": "assets/models_3d/sofa_furniture.glb",
+      "fallback_primitive": "furniture_set",
+      "default_scale": [1, 1, 1]
+    },
+    "prefab_car": {
+      "file": "assets/models_3d/city_car.glb",
+      "fallback_primitive": "lowpoly_car",
+      "default_scale": [1, 1, 1]
+    },
+    "prefab_cloud": {
+      "file": "assets/models_3d/fluffy_cloud.glb",
+      "fallback_primitive": "cloud_puff",
+      "default_scale": [1, 1, 1]
+    },
+    "prefab_lamp": {
+      "file": "assets/models_3d/street_lamp.glb",
+      "fallback_primitive": "street_lamp",
+      "default_scale": [1, 1, 1]
+    },
+    "prefab_bench": {
+      "file": "assets/models_3d/bench.glb",
+      "fallback_primitive": "park_bench",
+      "default_scale": [1, 1, 1]
+    },
+    "prefab_solar_panel": {
+      "file": "assets/models_3d/solar_panel.glb",
+      "fallback_primitive": "solar_panel",
+      "default_scale": [1, 1, 1]
+    }
+  }
+}

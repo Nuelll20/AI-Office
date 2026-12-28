@@ -1,0 +1,33 @@
+{
+  "name": "ai-office-renderer-remotion",
+  "version": "1.0.0",
+  "description": "AI-Office 3D Isometric Explainer Renderer (Remotion + Three.js @react-three/fiber, 6GB VRAM friendly)",
+  "private": true,
+  "engines": {
+    "node": ">=18.18.0"
+  },
+  "scripts": {
+    "dev": "remotion studio",
+    "studio": "remotion studio",
+    "build": "remotion bundle",
+    "render": "remotion render IsometricExplainer out/final.mp4 --concurrency=1 --gl=angle",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@react-three/drei": "^9.117.3",
+    "@react-three/fiber": "^8.17.10",
+    "@remotion/cli": "4.0.286",
+    "@remotion/media": "4.0.286",
+    "@remotion/three": "4.0.286",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "remotion": "4.0.286",
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@types/three": "^0.170.0",
+    "typescript": "^5.7.2"
+  }
+}

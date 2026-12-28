@@ -1,0 +1,6 @@
+node_modules/
+out/
+build/
+public/jobs/
+public/latest_explainer_bundle.json
+.remotion/

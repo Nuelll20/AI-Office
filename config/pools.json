@@ -1,74 +1,132 @@
 {
-  "theme": "cerita misteri dan twist ending yang cocok untuk Shorts",
+  "theme": "edukasi 3D isometrik sebab-akibat visual: kenapa desain, arsitektur, tata kota, sistem, dan benda sehari-hari dibuat begini",
+  "default_pipeline_mode": "isometric",
   "min_elements_different": 3,
   "history_size": 6,
-  "duration_range": [25, 55],
+  "duration_range": [30, 55],
+
+  "explainer_preset": {
+    "id": "3d_isometric_explainer",
+    "name": "3D Isometric Explainer",
+    "visual_style": "3D low-poly isometric diorama, bright daylight, soft shadows, clean clay-matte materials, architectural cutaway clarity",
+    "aspect_ratio": "9:16",
+    "resolution": [1080, 1920],
+    "fps": 30,
+    "target_wps": 2.4,
+    "wps_range": [2.2, 2.6],
+    "ui_palette": {
+      "danger": {
+        "hex": "#EF4444",
+        "bg": "#DC2626",
+        "border": "#FCA5A5",
+        "meaning": "Masalah, larangan, panas/oven, gelap, basah kuyup, boros ruang"
+      },
+      "solution": {
+        "hex": "#22C55E",
+        "bg": "#16A34A",
+        "border": "#86EFAC",
+        "meaning": "Solusi, manfaat, lega, taman, ventilasi silang, hemat energi"
+      },
+      "highlight": {
+        "hex": "#FACC15",
+        "bg": "#CA8A04",
+        "border": "#FEF08A",
+        "meaning": "Istilah kunci, angka penting, penekanan, CTA"
+      },
+      "neutral": {
+        "hex": "#F8FAFC",
+        "bg": "#1E293B",
+        "border": "#CBD5E1",
+        "meaning": "Label contoh, ukuran dimensi, informasi konteks netral"
+      }
+    },
+    "safe_zone": {
+      "top_min_pct": 10,
+      "bottom_max_pct": 78,
+      "left_min_pct": 6,
+      "right_max_pct": 82,
+      "allowed_callout_positions": ["top", "top_left", "left", "center_left", "upper_center"]
+    },
+    "audio_levels_db": {
+      "voiceover": 0.0,
+      "sfx": -6.0,
+      "bgm": -22.0
+    }
+  },
 
   "genres": [
-    {"id": "misteri_twist",  "desc": "misteri dengan twist ending"},
-    {"id": "horor_ringan",   "desc": "horor ringan yang menggantung, tanpa gore"},
-    {"id": "bagaimana_jika", "desc": "skenario 'bagaimana jika' yang mengubah sudut pandang"},
-    {"id": "kisah_moral",    "desc": "kisah singkat dengan pesan moral yang menyentuh"},
-    {"id": "dongeng_gelap",  "desc": "dongeng klasik dengan sisi gelap"},
-    {"id": "komedi_ironi",   "desc": "komedi ironi dengan punchline di akhir"}
+    {"id": "arsitektur_tropis", "desc": "desain rumah tropis, ventilasi, pencahayaan alami, dan denah cerdas"},
+    {"id": "tata_kota",         "desc": "rekayasa tata kota, jalan, drainase, dan ruang publik"},
+    {"id": "desain_produk",     "desc": "kenapa benda sehari-hari dirancang dengan bentuk dan mekanisme tertentu"},
+    {"id": "fisika_praktis",    "desc": "prinsip fisika dan sistem teknik di balik kehidupan harian"},
+    {"id": "misteri_twist",     "desc": "misteri dengan twist ending"},
+    {"id": "bagaimana_jika",    "desc": "skenario 'bagaimana jika' yang mengubah sudut pandang"}
   ],
 
   "structures": [
-    {"id": "cold_open",       "desc": "mulai dari momen paling mengejutkan, lalu mundur ke awal"},
-    {"id": "countdown",       "desc": "dihitung mundur, tiap bagian makin tegang"},
-    {"id": "tanya_jawab",     "desc": "mulai dengan satu pertanyaan, jawabannya di akhir"},
-    {"id": "cerita_terbalik", "desc": "diceritakan dari akhir ke awal"},
-    {"id": "tiga_babak",      "desc": "pengantar, eskalasi, kejutan"},
-    {"id": "lewat_catatan",   "desc": "diceritakan lewat surat, catatan, atau rekaman"}
+    {"id": "hook_tapi_jadi_cta", "desc": "Hook visual 0-3 detik -> loop Masalah-Solusi ('Tapi... Jadi...') tiap 3-5 detik -> Payoff + CTA"},
+    {"id": "cold_open",          "desc": "mulai dari momen paling mengejutkan, lalu mundur ke awal"},
+    {"id": "tanya_jawab",        "desc": "mulai dengan satu pertanyaan, jawabannya di akhir"},
+    {"id": "tiga_babak",         "desc": "pengantar, eskalasi, kejutan"}
   ],
 
   "visual_styles": [
-    {"id": "cat_air", "style_block": "watercolor illustration, soft paper grain, bleeding edges"},
-    {"id": "anime",   "style_block": "anime style illustration, cel shading, cinematic lighting"},
+    {
+      "id": "3d_isometric_explainer",
+      "style_block": "3D low-poly isometric diorama, bright daylight, soft shadows, clean matte materials, high spatial consistency"
+    },
+    {"id": "cat_air",   "style_block": "watercolor illustration, soft paper grain, bleeding edges"},
+    {"id": "anime",     "style_block": "anime style illustration, cel shading, cinematic lighting"},
     {"id": "3d_lembut", "style_block": "soft 3D render, clay-like materials, gentle studio lighting"},
-    {"id": "komik",   "style_block": "graphic novel ink illustration, bold linework, halftone shading"},
-    {"id": "siluet",  "style_block": "silhouette art, strong contrast, minimal detail, backlit"},
-    {"id": "retro",   "style_block": "retro 1970s poster illustration, grainy print texture"}
+    {"id": "komik",     "style_block": "graphic novel ink illustration, bold linework, halftone shading"},
+    {"id": "siluet",    "style_block": "silhouette art, strong contrast, minimal detail, backlit"}
   ],
 
   "palettes": [
-    {"id": "biru_emas",    "colors": ["#0B1D3A", "#1F4E79", "#E8C547", "#F2EBD9"], "prompt": "deep navy blue and muted gold"},
-    {"id": "merah_arang",  "colors": ["#1A1A1A", "#4A4A4A", "#B22222", "#EDE0D4"], "prompt": "charcoal black and blood red"},
-    {"id": "hijau_kabut",  "colors": ["#14281D", "#2F5D50", "#A3B18A", "#DAD7CD"], "prompt": "misty forest green and pale sage"},
-    {"id": "ungu_senja",   "colors": ["#2B1B4B", "#6A4C93", "#F28482", "#F6BD60"], "prompt": "twilight purple and warm coral"},
-    {"id": "sepia_tua",    "colors": ["#3E2C1C", "#7F5539", "#B08968", "#EDE0D4"], "prompt": "aged sepia and warm brown"},
-    {"id": "monokrom_merah","colors": ["#000000", "#555555", "#EEEEEE", "#E63946"], "prompt": "black and white with a single red accent"},
-    {"id": "tosca_peach",  "colors": ["#1B4D4F", "#3AAFA9", "#FFB997", "#FFF4EC"], "prompt": "teal and soft peach"},
-    {"id": "kuning_hitam", "colors": ["#101010", "#2A2A2A", "#F4D35E", "#FAF0CA"], "prompt": "pale yellow against deep black"}
+    {
+      "id": "daylight_isometric",
+      "colors": ["#F0F9FF", "#38BDF8", "#22C55E", "#EF4444", "#FACC15"],
+      "prompt": "bright daylight architectural diorama with clean sky blue, fresh grass green, warm wood, and semantic red/green/yellow callouts"
+    },
+    {"id": "biru_emas",     "colors": ["#0B1D3A", "#1F4E79", "#E8C547", "#F2EBD9"], "prompt": "deep navy blue and muted gold"},
+    {"id": "hijau_kabut",   "colors": ["#14281D", "#2F5D50", "#A3B18A", "#DAD7CD"], "prompt": "misty forest green and pale sage"},
+    {"id": "tosca_peach",   "colors": ["#1B4D4F", "#3AAFA9", "#FFB997", "#FFF4EC"], "prompt": "teal and soft peach"},
+    {"id": "kuning_hitam",  "colors": ["#101010", "#2A2A2A", "#F4D35E", "#FAF0CA"], "prompt": "pale yellow against deep black"}
   ],
 
   "narrators": [
-    {"id": "id_male_deep_01",     "label": "Pria berat",     "speed": 0.95, "emotion": "tenang_misterius"},
-    {"id": "id_female_soft_01",   "label": "Wanita lembut",  "speed": 1.0,  "emotion": "hangat"},
-    {"id": "id_male_warm_02",     "label": "Pria hangat",    "speed": 1.0,  "emotion": "bercerita"},
-    {"id": "id_female_calm_02",   "label": "Wanita tenang",  "speed": 0.95, "emotion": "dingin_datar"},
-    {"id": "id_male_young_01",    "label": "Pria muda",      "speed": 1.08, "emotion": "antusias"},
-    {"id": "id_female_dramatic_01","label": "Wanita dramatis","speed": 1.0,  "emotion": "dramatis"}
+    {
+      "id": "f5_host_casual",
+      "label": "Host Kasual Antusias (F5-TTS Indo)",
+      "provider": "f5-tts",
+      "ref_audio": "assets/voices/host_casual.wav",
+      "fallback_edge_voice": "id-ID-ArdiNeural",
+      "speed": 1.08,
+      "emotion": "kasual_antusias"
+    },
+    {"id": "id_male_young_01",    "label": "Pria muda",     "speed": 1.08, "emotion": "antusias"},
+    {"id": "id_female_soft_01",   "label": "Wanita lembut", "speed": 1.04, "emotion": "hangat"},
+    {"id": "id_male_warm_02",     "label": "Pria hangat",   "speed": 1.02, "emotion": "bercerita"}
   ],
 
   "music": [
-    {"id": "ambient_sedih",   "bpm": 70},
-    {"id": "piano_tegang",    "bpm": 90},
-    {"id": "drone_gelap",     "bpm": 60},
-    {"id": "gamelan_misteri", "bpm": 80},
-    {"id": "lofi_hangat",     "bpm": 85},
-    {"id": "string_dramatis", "bpm": 100}
+    {"id": "lofi_daylight",   "bpm": 96, "file": "assets/bgm/lofi_daylight.wav", "volume_db": -22},
+    {"id": "clean_explainer", "bpm": 102, "file": "assets/bgm/clean_explainer.wav", "volume_db": -22},
+    {"id": "lofi_hangat",     "bpm": 85, "file": "assets/bgm/lofi_hangat.wav", "volume_db": -22}
   ],
 
   "subtitles": [
-    {"id": "lora_kata",   "font": "Lora Bold",       "position": "bawah_tengah", "animation": "kata_per_kata"},
-    {"id": "bebas_pop",   "font": "Bebas Neue",      "position": "tengah",       "animation": "pop_in"},
-    {"id": "mono_ketik",  "font": "Space Mono",      "position": "bawah_tengah", "animation": "mesin_ketik"},
-    {"id": "poppins_fade","font": "Poppins SemiBold","position": "bawah_kiri",   "animation": "fade_baris"},
-    {"id": "serif_besar", "font": "Playfair Display","position": "atas_tengah",  "animation": "kata_per_kata"}
+    {
+      "id": "karaoke_semantic",
+      "font": "Montserrat ExtraBold",
+      "position": "safe_bottom_center",
+      "animation": "karaoke_word_pop"
+    },
+    {"id": "bebas_pop",    "font": "Bebas Neue",      "position": "tengah",       "animation": "pop_in"},
+    {"id": "poppins_fade", "font": "Poppins SemiBold","position": "bawah_kiri",   "animation": "fade_baris"}
   ],
 
-  "pacing": ["tenang", "sedang", "cepat"],
+  "pacing": ["cepat", "sedang"],
 
-  "brand": {"logo": "pojok_kecil", "intro": "sting_1_detik", "mascot": null}
+  "brand": {"logo": "pojok_kecil", "intro": "title_sticker", "mascot": null}
 }

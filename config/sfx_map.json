@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "default_volume_db": -6.0,
+  "sfx_dir": "assets/sfx",
+  "cues": {
+    "whoosh_fast": {
+      "file": "assets/sfx/whoosh_fast.wav",
+      "category": "transition",
+      "volume_db": -6.0,
+      "description": "Transisi cepat antar kamera atau pergantian beat"
+    },
+    "slide_whoosh": {
+      "file": "assets/sfx/slide_whoosh.wav",
+      "category": "transition",
+      "volume_db": -6.0,
+      "description": "Objek 3D bergeser mulus ke posisi baru"
+    },
+    "pop_in": {
+      "file": "assets/sfx/pop_in.wav",
+      "category": "transition",
+      "volume_db": -5.5,
+      "description": "Elemen 3D atau badge callout muncul tiba-tiba"
+    },
+    "thud_drop": {
+      "file": "assets/sfx/thud_drop.wav",
+      "category": "transition",
+      "volume_db": -5.0,
+      "description": "Bangunan atau blok 3D jatuh menapak ke tanah"
+    },
+    "flip_snap": {
+      "file": "assets/sfx/flip_snap.wav",
+      "category": "transition",
+      "volume_db": -6.0,
+      "description": "Perubahan layout instan / rotasi cepat / snap grid"
+    },
+    "rain_loop": {
+      "file": "assets/sfx/rain_loop.wav",
+      "category": "environment",
+      "volume_db": -10.0,
+      "description": "Suara hujan tropis untuk demo tampias / drainase"
+    },
+    "wind_gust": {
+      "file": "assets/sfx/wind_gust.wav",
+      "category": "environment",
+      "volume_db": -8.0,
+      "description": "Hembusan angin untuk demo ventilasi silang"
+    },
+    "sizzle_heat": {
+      "file": "assets/sfx/sizzle_heat.wav",
+      "category": "environment",
+      "volume_db": -7.0,
+      "description": "Desis panas saat ruangan seperti oven / terpapar matahari"
+    },
+    "water_splash": {
+      "file": "assets/sfx/water_splash.wav",
+      "category": "environment",
+      "volume_db": -7.0,
+      "description": "Cipratan air untuk kolam pendingin atau saluran air"
+    },
+    "error_buzz": {
+      "file": "assets/sfx/error_buzz.wav",
+      "category": "ui",
+      "volume_db": -6.0,
+      "description": "Bunyi peringatan merah saat masalah / tanda X muncul"
+    },
+    "ding_success": {
+      "file": "assets/sfx/ding_success.wav",
+      "category": "ui",
+      "volume_db": -5.5,
+      "description": "Bunyi ding positif saat solusi hijau berhasil"
+    },
+    "confetti_cheer": {
+      "file": "assets/sfx/confetti_cheer.wav",
+      "category": "ui",
+      "volume_db": -6.0,
+      "description": "Sorak ringan / payoff hasil akhir yang memuaskan"
+    },
+    "camera_click": {
+      "file": "assets/sfx/camera_click.wav",
+      "category": "ui",
+      "volume_db": -6.5,
+      "description": "Klik kamera saat menyorot sudut pandang / bukti visual"
+    },
+    "tick_soft": {
+      "file": "assets/sfx/tick_soft.wav",
+      "category": "ui",
+      "volume_db": -8.0,
+      "description": "Detak lembut untuk label dimensi atau daftar poin"
+    },
+    "chime_cta": {
+      "file": "assets/sfx/chime_cta.wav",
+      "category": "ui",
+      "volume_db": -6.0,
+      "description": "Chime penutup saat ajakan CTA muncul di akhir video"
+    }
+  }
+}

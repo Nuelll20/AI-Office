@@ -1,4 +1,11 @@
-"""Klien JSON AI Office melalui API OpenAI-compatible milik 9router."""
+"""Klien JSON AI Office mendukung Free Tier Cloud LLM (Gemini / Groq / OpenRouter / 9router).
+
+Urutan prioritas otomatis (0 GB VRAM):
+1. ROUTER_BASE_URL + ROUTER_API_KEY + ROUTER_MODEL (OpenRouter / 9router / endpoint OpenAI-compatible apa pun)
+2. GEMINI_API_KEY (Google Gemini OpenAI-compatible endpoint, default gemini-2.5-flash)
+3. GROQ_API_KEY (Groq OpenAI-compatible endpoint, default llama-3.3-70b-versatile)
+4. Kosong semua -> MODE MOCK (tanpa biaya, untuk uji alur)
+"""
 import json
 import math
 import re
@@ -10,10 +17,34 @@ from .config import env
 
 _announced = False
 
+GEMINI_OPENAI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai"
+GROQ_OPENAI_BASE = "https://api.groq.com/openai/v1"
+
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
+
+
+def _resolve_provider():
+    """Kembalikan (provider_name, base_url, api_key, model) atau None jika tidak ada."""
+    r_base = env("ROUTER_BASE_URL").strip().rstrip("/")
+    r_key = env("ROUTER_API_KEY").strip()
+    r_model = env("ROUTER_MODEL").strip()
+    if any((r_base, r_key, r_model)):
+        return "router", r_base, r_key, r_model
+
+    g_key = env("GEMINI_API_KEY").strip()
+    if g_key:
+        g_model = env("GEMINI_MODEL", "gemini-2.5-flash").strip()
+        return "gemini", GEMINI_OPENAI_BASE, g_key, g_model
+
+    q_key = env("GROQ_API_KEY").strip()
+    if q_key:
+        q_model = env("GROQ_MODEL", "llama-3.3-70b-versatile").strip()
+        return "groq", GROQ_OPENAI_BASE, q_key, q_model
+
+    return None
 
 
 def is_mock():
@@ -28,20 +59,18 @@ def is_mock():
     if mode == "real":
         return False
 
-    return not any(
-        env(name).strip()
-        for name in (
-            "ROUTER_BASE_URL",
-            "ROUTER_API_KEY",
-            "ROUTER_MODEL",
-        )
-    )
+    return _resolve_provider() is None
 
 
 def settings():
-    base = env("ROUTER_BASE_URL").strip().rstrip("/")
-    key = env("ROUTER_API_KEY").strip()
-    model = env("ROUTER_MODEL").strip()
+    resolved = _resolve_provider()
+    if not resolved:
+        raise RuntimeError(
+            "Lengkapi salah satu penyedia LLM gratis di .env: "
+            "GEMINI_API_KEY, GROQ_API_KEY, atau (ROUTER_BASE_URL + ROUTER_API_KEY + ROUTER_MODEL)."
+        )
+
+    provider, base, key, model = resolved
 
     if not all((base, key, model)):
         raise RuntimeError(
@@ -58,10 +87,10 @@ def settings():
         or url.password
         or url.query
         or url.fragment
-        or not url.path.endswith("/v1")
+        or (provider == "router" and not (url.path.endswith("/v1") or url.path.endswith("/openai")))
     ):
         raise RuntimeError(
-            "ROUTER_BASE_URL harus alamat API yang berakhir /v1."
+            "ROUTER_BASE_URL harus alamat API OpenAI-compatible (berakhir /v1 atau /openai)."
         )
 
     try:
@@ -90,7 +119,20 @@ def _extract_json(text):
     if fence:
         text = fence.group(1).strip()
 
-    result = json.loads(text)
+    try:
+        result = json.loads(text)
+    except ValueError:
+        # Coba ekstrak blok JSON pertama bila model menyelipkan teks pengantar singkat
+        start_obj = text.find("{")
+        start_arr = text.find("[")
+        candidates = [i for i in (start_obj, start_arr) if i != -1]
+        if not candidates:
+            raise
+        start = min(candidates)
+        end = text.rfind("}") if text[start] == "{" else text.rfind("]")
+        if end <= start:
+            raise
+        result = json.loads(text[start : end + 1])
 
     if not isinstance(result, (dict, list)):
         raise ValueError("Respons harus objek atau array JSON.")
@@ -131,34 +173,34 @@ def _request(messages, max_tokens):
     except urllib.error.HTTPError as exc:
         hints = {
             400: "Periksa kompatibilitas model dan parameter permintaan.",
-            401: "Periksa API key 9router.",
+            401: "Periksa API key LLM di .env.",
             403: "Periksa izin API key dan akses model.",
-            404: "Periksa base URL dan ID model/combo.",
-            429: "Periksa kuota atau batas permintaan di 9router.",
+            404: "Periksa base URL dan ID model.",
+            429: "Periksa kuota atau batas permintaan (rate limit) free tier.",
         }
 
         hint = hints.get(
             exc.code,
-            "Periksa status dan log server 9router.",
+            "Periksa status dan log penyedia API LLM.",
         )
 
         raise RuntimeError(
-            f"9router HTTP {exc.code}. {hint}"
+            f"LLM API HTTP {exc.code}. {hint}"
         ) from None
 
     except (TimeoutError, urllib.error.URLError):
         raise RuntimeError(
-            "9router tidak terjangkau atau melewati batas waktu."
+            "Server LLM tidak terjangkau atau melewati batas waktu."
         ) from None
 
     except (ValueError, UnicodeError):
         raise RuntimeError(
-            "Respons HTTP 9router bukan JSON yang valid."
+            "Respons HTTP LLM bukan JSON yang valid."
         ) from None
 
     if not isinstance(data, dict) or data.get("error"):
         raise RuntimeError(
-            "9router mengembalikan respons gagal."
+            "Penyedia LLM mengembalikan respons gagal."
         )
 
     choices = data.get("choices")
@@ -169,7 +211,7 @@ def _request(messages, max_tokens):
         or not isinstance(choices[0], dict)
     ):
         raise RuntimeError(
-            "Respons 9router tidak memiliki choices yang valid."
+            "Respons LLM tidak memiliki choices yang valid."
         )
 
     choice = choices[0]
